@@ -70,6 +70,7 @@ manager will orchestrate, and nothing more.
 - [`docs/architecture.md`](docs/architecture.md) — the full server architecture plan:
   process/concurrency model, the serialization boundary, the endpoint surface, event streaming
   and resumption, persistence, security, and how it stays decoupled from the moving engine.
+  Includes a [detailed architecture diagram](docs/architecture-diagram.png).
 
 ## Relationship to the engine
 

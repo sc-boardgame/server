@@ -5,6 +5,8 @@ endpoints to **control** and **observe** that single game. It is a first draft: 
 shape and a rationale, but leaves clearly-marked open questions where a decision depends on
 either a product choice or an engine change that hasn't happened yet.
 
+![Single-Game Server detailed architecture diagram](architecture-diagram.png)
+
 Read [`rulesEngine/docs/architecture.md`](../../rulesEngine/docs/architecture.md) first — this
 document assumes its state model, the `Engine` facade (§3), the decide/apply split (§3.1), the
 flow machine (§5), the view projector (§6), the command-log persistence model (§7), and the
