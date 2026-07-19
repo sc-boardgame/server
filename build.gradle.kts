@@ -1,0 +1,46 @@
+plugins {
+    java
+}
+
+java {
+    toolchain {
+        // Must match the engine's toolchain exactly (see settings.gradle.kts) — a mismatch
+        // breaks the composite build.
+        languageVersion = JavaLanguageVersion.of(24)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // The engine, resolved via the composite build + dependencySubstitution in
+    // settings.gradle.kts. "sc-boardgame:engine" is a fabricated coordinate — the engine itself
+    // declares no group/version yet — substituted onto the included build's root project.
+    implementation("sc-boardgame:engine")
+
+    // JSON (plan.md §7 decision).
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.22.1")
+
+    // HTTP framework, on Jetty; SSE/WebSocket support for the observe channel (plan.md §7).
+    implementation("io.javalin:javalin:7.2.2")
+
+    testImplementation(platform("org.junit:junit-bom:5.11.3"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+
+    // Facade-ban test (architecture.md §3 / §10).
+    testImplementation("com.tngtech.archunit:archunit-junit5:1.4.2")
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.add("-Xlint:all")
+}
+
+tasks.test {
+    useJUnitPlatform()
+    testLogging {
+        events("passed", "skipped", "failed")
+    }
+}
