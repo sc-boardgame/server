@@ -89,8 +89,12 @@ randomness). The server persists whatever the event carries; it never calls the 
    `s`. The caller's own return value is the same redaction for `actor`. **This is the only place an
    `Event` becomes a `RedactedEvent`; no raw `Event` escapes `GameHost`.**
 6. **`host/GameStatus.java`** — a small derived read: round, phase, current player, computed from
-   `current.get().flow()` (root frame → phase, head frame → current player;
-   [architecture §8](../../architecture.md#8-endpoint-surface-first-draft)). Pure; no stored copy.
+   `current.get().flow()`. **Index convention (verified against the engine appliers):** `flow.stack()`
+   is a `PVector<Frame>` where sub-frames are *prepended* (`stack.plus(0, ...)`) and popped
+   (`stack.minus(0)`), so **index 0 is the active/top frame** (→ current player) and **the last
+   element is the phase-establishing root frame** (`SetupFrame`/`PlanningFrame`/`ExecutionFrame`/
+   `RegroupingFrame`/`GameOverFrame`, → phase). Don't assume `get(0)` is the phase frame.
+   [architecture §8](../../architecture.md#8-endpoint-surface-first-draft). Pure; no stored copy.
 
 ## Tests to write
 
@@ -131,3 +135,38 @@ randomness). The server persists whatever the event carries; it never calls the 
 - The multi-event batch (one `reduce` emitting several events — e.g. an obstruction cascade, or
   `OrderReturned` + `ExecutionTurnAdvanced`) must get a **contiguous** seq run assigned atomically;
   don't interleave another command's seqs into the middle.
+
+---
+
+## As implemented (S1 — done)
+
+Shipped in commit "S1: GameHost single-writer pipeline (no HTTP)". `./gradlew build` green;
+10 tests, concurrency tests green 5× with no flakiness.
+
+- **`GameHost` public API:** `submit(PlayerId actor, Command) → SubmitResult` (sealed:
+  `Accepted(long firstSeq, List<RedactedEvent> callerEvents)` | `Refused(Rejection)`), blocks on the
+  single writer; lock-free reads `viewFor`/`legalCommands`/`status`; `currentState()` (raw snapshot —
+  replay/admin/tests only, never serialized to a client); `subscribe`/`unsubscribe`; `AutoCloseable`
+  `close()` shuts the writer down. Two ctors: `(Catalog, GameState, Journal)` and a
+  `(Catalog, Engine, GameState, Journal)` for injecting a test-double engine.
+- **Writer body order:** `reduce` → (Refused: return untouched) → `nextSeq.getAndAdd(events.size())`
+  for a contiguous run → `journal.append` → `current.set` (sole writer) → fan-out → return caller's
+  redaction. Fan-out is the only `Event`→`RedactedEvent` site; the caller's redaction is computed
+  once and reused if `actor` is also a subscriber.
+- **`Journal`** interface + **`InMemoryJournal`**: `Entry(firstSeq, Command, List<Event>)`,
+  `Seed(PVector<PlayerId>, Ruleset, long)`, `append`/`entriesFrom`/`size`/`seed`. Durable-file
+  backing is S6 behind this same interface.
+- **`Subscriber`:** bounded `LinkedBlockingQueue` (default cap 4096), non-blocking `deliver` (drops
+  on overflow), `poll`/`drain`. Transport-agnostic — S4 SSE plugs in here.
+- **`GameStatus.of(GameState)`:** `record(int round, Phase, Optional<PlayerId> currentPlayer)`,
+  `Phase` = SETUP/PLANNING/EXECUTION/REGROUPING/GAME_OVER. Uses the corrected index convention
+  above (phase from the last stack element, current player scanned from index 0).
+- **`Bootstrap.twoPlayerBaseGame(long seed) → Provisioned(GameState, Ruleset, long, List<PlayerId>)`**
+  — the stable seam S6 drives from `POST /admin/bootstrap`.
+- **Build:** added `org.pcollections:pcollections:4.0.2` (the engine facade exposes `PVector`/`PSet`
+  but only as a non-transitive `implementation` dep); allow-listed `org.pcollections..` in
+  `ArchitectureTest`.
+- **Engine behavior note for later phases:** for some seeds a genuine Normal Victory fires at
+  Regrouping before a full clean round closes (correct engine behavior). The walking-skeleton test
+  pins seed `4242L` (completes a clean round); the concurrency/read-consistency tests accept
+  `GAME_OVER` as a valid terminal state since they only need pipeline correctness.
