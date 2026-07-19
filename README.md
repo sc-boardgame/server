@@ -4,10 +4,14 @@ A thin, stateful HTTP/streaming server that wraps **one** instance of the
 [`rulesEngine`](../rulesEngine) and exposes modern web endpoints to **control** (submit
 commands) and **observe** (stream redacted events, fetch snapshots) that single game.
 
-> **Status: design draft only.** No code yet. This folder currently holds the architecture
-> plan, not an implementation. The rules engine it wraps is itself in active development
-> (currently around M5 of M0–M13), so this plan targets the *stable* parts of the engine's
-> public contract and is explicit about what will move.
+> **Status: design + build plan, no server code yet.** This folder holds the architecture plan
+> ([`docs/architecture.md`](docs/architecture.md)) and the staged build order
+> ([`docs/implementation/plan.md`](docs/implementation/plan.md)), not an implementation. The rules
+> engine it wraps is itself in active development — **M0–M7 are done and M8.1 (combat data) has
+> partially landed** (of M0–M13), so the whole no-combat game already runs end to end and games
+> can be created from scratch. This plan targets the *stable* parts of the engine's public
+> contract and is explicit about what will still move (chiefly the combat command/event surface,
+> engine M8+).
 
 ## Scope
 
@@ -61,9 +65,15 @@ manager will orchestrate, and nothing more.
 - There is **no spectator viewpoint** in the engine's redaction — `viewFor`/`EventRedactor` are
   strictly per-`PlayerId`. Pure observers need either a small engine addition or an interim
   public-only projection. Flagged as an open question, not silently assumed.
-- There is **no real game setup yet** (engine M6). Until then, a game can only be bootstrapped
-  from a hand-built fixture or a loaded serialized `GameState`. The "create game" seam is a
-  placeholder the manager will drive later.
+- **Combat is still a stub in the engine.** M7 (Mobilize/movement) is done, but the real 9-step
+  battle driver is M8 and only its catalog data has landed so far (M8.1). Movement into an enemy
+  area today resolves through the engine's placeholder auto-win (M7.3), which M8 will replace. So
+  the first server version drives the game *as the engine currently plays it* — a full no-combat
+  round, plus battles that auto-resolve — and absorbs real combat later as new command/event
+  codec entries, nothing structural (see [`docs/implementation/plan.md`](docs/implementation/plan.md)).
+- The command/event surface is **already large and still growing**: as of engine M8.1 there are
+  **26 `Command` variants and 54 `Event` variants**, added at nearly every milestone. The plan
+  installs the sealed-subtype contract test (the engine-drift alarm) early, before it grows further.
 
 ## Documents
 
@@ -71,6 +81,10 @@ manager will orchestrate, and nothing more.
   process/concurrency model, the serialization boundary, the endpoint surface, event streaming
   and resumption, persistence, security, and how it stays decoupled from the moving engine.
   Includes a [detailed architecture diagram](docs/architecture-diagram.png).
+- [`docs/implementation/plan.md`](docs/implementation/plan.md) — the staged build order for a
+  first version of the server: milestones S0–S6, the hurdles each one clears, and the exit
+  criterion that says it's done. `architecture.md` says *what* the server is; this says *what to
+  build first, in what order, and why*, mirroring the engine's own implementation-plan discipline.
 
 ## Relationship to the engine
 

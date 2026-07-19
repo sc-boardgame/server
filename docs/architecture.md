@@ -58,19 +58,28 @@ Plus the sealed public value types those traffic in: `Command`, `Event`, `Reject
    serialization contract. Defining the HTTP/JSON boundary is entirely the server's work.
 3. **No networking, sessions, identity, or auth.** `PlayerId` is just a leader name (§4). There
    is no notion of a connection, a seat, a token, or "who is allowed to act as Kerrigan."
-4. **No game creation.** Real interactive Setup is engine M6 and doesn't exist yet. Today a
-   `GameState` comes from a hand-built fixture (`GameStateBuilder`/`GameStateFixtures`, test
-   sources) or from deserializing a previously-saved state.
+4. **No wire-level game *provisioning*, even though game *creation* now exists.** Real interactive
+   Setup landed at engine M6, so a game can now be created from scratch entirely in-JVM:
+   `GameState.newGame(players, ruleset, seed)` is a public **main-source** factory (not a test
+   fixture) that returns a fresh pre-game state sitting on `Frame.SetupFrame`, and the whole Setup
+   sequence — faction choice, planet/base placement, forced routes, z-axis, starting forces — is
+   then driven through ordinary `Engine.reduce` commands like any other phase. What the engine
+   still does *not* provide is the *server-side* provisioning around that: turning an HTTP request
+   into a `newGame` call, minting seats, and exposing the Setup command flow over the wire. (A
+   hand-built fixture, `GameStateBuilder`/`GameStateFixtures`, still exists for standing up a
+   specific *mid-game* state in a test — but it lives in the engine's **test** sources, so it is
+   not on the server's compile classpath; §9.)
 
-Everything below is the server filling exactly those four gaps — and nothing more.
+Everything below is the server filling exactly those gaps — and nothing more.
 
 ---
 
 ## 2. Process & concurrency model
 
 **One OS process hosts exactly one game.** The process's identity *is* the game's identity. A
-future manager starts it, hands it its initial `GameState` (or a fixture selector) and the seat
-credentials, and routes players to its address. When the game ends, the process can be reaped.
+future manager starts it, hands it its game parameters (`{players, ruleset, seed}` for
+`GameState.newGame`, or a serialized state / journal to resume) and the seat credentials, and
+routes players to its address. When the game ends, the process can be reaped.
 
 ### 2.1 The `GameHost` — the single stateful object
 
@@ -158,7 +167,7 @@ server/
     codec/                  # JSON <-> Command / Event(Redacted) / PlayerView / Rejection / Catalog
     stream/                 # SSE/WebSocket transport + resumption cursor logic
     auth/                   # seat-token issuance + resolution (minimal)
-    bootstrap/              # how the initial GameState is obtained (fixture / loaded snapshot)
+    bootstrap/              # how the initial GameState is obtained (GameState.newGame / loaded snapshot)
     ServerMain.java         # wires a GameHost to an HTTP server and starts listening
 ```
 
@@ -215,11 +224,14 @@ walk record components, tag sealed subtypes with a `"kind"` discriminator, unwra
 records to bare scalars. Jackson can do this with a polymorphic type resolver keyed on the
 sealed subtype's simple name, so we don't hand-write a serializer per event.
 
-- **Why generic, not per-type DTOs:** the `Event`/`RedactedEvent` hierarchies gain variants at
-  M5/M7/M8/M9/M10/M12. A hand-written DTO+mapper per variant goes stale silently the moment the
-  engine adds `RegroupingStepAdvanced`, a battle event, a keyword event, etc. Reflection over
-  record components includes every new field/variant *by construction* — the identical failure
-  mode `CatalogExporter` was made generic to avoid. New engine event → it just serializes.
+- **Why generic, not per-type DTOs:** the `Event`/`RedactedEvent` hierarchies grow at nearly
+  every milestone — they already stand at **54 `Event` variants** as of engine M8.1, and combat
+  proper (M8's battle-step events) and keywords (M9) will add many more. A hand-written DTO+mapper
+  per variant goes stale silently the moment the engine adds a battle event, a keyword event, etc.
+  Reflection over record components includes every new field/variant *by construction* — the
+  identical failure mode `CatalogExporter` was made generic to avoid. New engine event → it just
+  serializes. (`Class::getPermittedSubclasses` over the sealed `Event`/`RedactedEvent` is also
+  what the drift-guard contract test in §4.3 counts, so the two stay locked together.)
 - **The catalog specifically:** don't re-implement it. Call `CatalogExporter.toJson(catalog)`
   in-process and serve the result; it already produces a stable, versioned
   (`CATALOG_SCHEMA_VERSION`) JSON dump from the same `Catalog` instance the `Engine` uses (§11).
@@ -241,10 +253,13 @@ simple name, with id records reconstructed from their scalar), but inbound *must
 - Typed ids that don't resolve against the catalog/state are rejected at decode time where cheap,
   otherwise they flow to `reduce` and come back as a typed `Rejection` (which is fine — the
   engine is the authority on legality; the codec only guarantees *well-formedness*).
-- The codec is the **one** place that enumerates command variants. When the engine adds a
-  `Command` (e.g. M7's Mobilize commands, M8's battle commands), this registry is the single file
-  that changes — a deliberately small, well-tested seam. A generated-schema/contract test (below)
-  makes forgetting to add one a build failure rather than a runtime surprise.
+- The codec is the **one** place that enumerates command variants. There are already **26
+  `Command` variants** as of engine M8.1 (Setup's `ChooseFaction`/placement/`PlaceStartingForces`,
+  Planning's `PlaceOrder`, Execution/Build's construction+destruction set, Mobilize's
+  `MoveUnit`/`TransportUnit`/`LiftBase`, …), and M8's battle commands are still to come. When the
+  engine adds a `Command`, this registry is the single file that changes — a deliberately small,
+  well-tested seam. The sealed-subtype contract test (below) makes forgetting to add one a build
+  failure rather than a runtime surprise.
 
 ### 4.3 A contract test guarding drift
 
@@ -376,6 +391,13 @@ immutable snapshots.
   `Engine.reduce` from the initial state regenerates `current` exactly — the engine's determinism
   guarantee is what makes this work, and it survives an engine bug-fix (re-fold through the fixed
   reducer) exactly as §7 argues.
+  - **The "initial state" is itself now just three numbers.** Because `GameState.newGame(players,
+    ruleset, seed)` is a deterministic pure factory (§9) and Setup is command-driven, the journal's
+    seed record can be `{players, ruleset, seed}` rather than a serialized fixture: the whole game,
+    *including* Setup's shuffles, re-folds from `newGame(...)` + the command log with nothing baked
+    in. This is strictly better than seeding from a serialized `GameState` (which would freeze a
+    then-current `serialVersionUID` and Setup's RNG outcomes into the durable record) and is the
+    recommended seed form once M6-based bootstrap is wired.
 - **In-memory cache: `current` + a bounded recent-state window** (for O(1) reads, the SSE
   catch-up window, and inspection). Rebuilt by folding the journal on startup.
 - **Optional snapshotting:** because `GameState` is `Serializable`, the server may periodically
@@ -418,7 +440,7 @@ from the seat token, never a query param the caller can spoof.
 |--------------------------|------------------------------------------------------|-------|
 | `GET /api/health`        | Liveness/readiness for the manager & orchestration   | Trivial |
 | `GET /api/meta`          | Game id, seats/players, ruleset, `apiVersion`        | Non-secret metadata |
-| `POST /admin/bootstrap`  | Provision the initial `GameState` (fixture id or uploaded serialized state) — see §9 | Admin-only; the seam the manager/Setup drives |
+| `POST /admin/bootstrap`  | Provision the initial `GameState` (`{players, ruleset, seed}` → `GameState.newGame`, or an uploaded serialized state / journal) — see §9 | Admin-only; the seam the manager drives |
 | `POST /admin/snapshot`   | Force a durable snapshot                             | Admin-only, ops convenience |
 
 Deliberately **absent**: any endpoint that creates/lists/destroys *other* games (manager's job),
@@ -427,33 +449,55 @@ for debugging, is an admin-only, access-controlled endpoint distinct from `/api/
 
 ---
 
-## 9. Game bootstrap (while engine Setup/M6 doesn't exist)
+## 9. Game bootstrap
 
-Because real interactive Setup (`SET-*`/`GAL-*`) is engine M6 and not built, a game cannot yet be
-*created via commands*. The server's `bootstrap/` package therefore obtains the initial
-`GameState` one of two ways:
+Real interactive Setup (`SET-*`/`GAL-*`) landed at engine M6, so a game **is** now created via
+commands. The server's `bootstrap/` package obtains the initial `GameState` in one of three ways,
+in descending order of how much this is the intended path:
 
-1. **From a fixture.** Reuse the engine's fixture construction pattern
-   (`GameStateBuilder`/`GameStateFixtures`) to stand up a legal mid-game state. Note these live in
-   the engine's **test** sources today; the server needs an equivalent it can call from main code
-   — either the engine exposes a small main-source fixture factory, or the server carries its own
-   builder using only public engine state types. This is a known seam, not a blocker.
-2. **From a loaded snapshot.** Deserialize a previously-saved `GameState` (it's `Serializable`)
-   or fold a saved journal.
+1. **From scratch, via `GameState.newGame` (the real path).** `GameState.newGame(players, ruleset,
+   seed)` is a public **main-source** factory — on the server's compile classpath, unlike the test
+   fixtures — that returns a fresh pre-game state whose flow stack opens on `Frame.SetupFrame` with
+   *nothing minted yet* (no `Player`, planet, unit, card). The server then drives the entire Setup
+   sequence — first-player determination and Event-deck assembly (auto-cascades), faction choice,
+   the two-round planet+base placement with forced routes, z-axis routes, and starting forces —
+   through ordinary `Engine.reduce` commands, exactly as it drives every later phase. Setup
+   commands are just more entries in the §4.2 codec registry; the observe channel streams Setup
+   events like any other. This is what "create a game" resolves to today.
+2. **From a loaded snapshot.** Deserialize a previously-saved `GameState` (it's `Serializable`) or
+   — preferred, because it survives an engine bug-fix — fold a saved journal from its `newGame`
+   seed forward (§7).
+3. **From a test fixture (test scope only).** `GameStateBuilder`/`GameStateFixtures` stand up a
+   specific *mid-game* state directly, which is convenient for server tests that want to start at,
+   say, a mid-Execution position without replaying Setup. These live in the engine's **test**
+   sources, so they are **not** on the server's main classpath; a server test that needs one either
+   drives there via commands from `newGame`, or the server carries its own small builder over
+   public state types, or (cleanest) the engine publishes its test fixtures as a consumable
+   `test-fixtures` artifact. This is a test-ergonomics decision, no longer a bootstrap blocker —
+   see the resolved open question in §12.
 
-`POST /admin/bootstrap` selects between these. When engine M6 lands, "create a game" graduates
-into a real command-driven Setup flow, and this admin seam is where the manager will inject the
-chosen ruleset/players — the endpoint shape is designed to absorb that without a rewrite.
+`POST /admin/bootstrap` selects among these; the common case is (1): the manager hands in
+`{players, ruleset, seed}` and the server calls `newGame`, after which the seated clients play
+Setup out over the normal command/observe channels.
 
-> This is the single most engine-coupled part of the server and the one most likely to change.
-> It is intentionally isolated in `bootstrap/` so the churn stays contained.
+> **Caveat — combat is still stubbed (engine M8).** A game driven this way plays a full no-combat
+> round today, but a Mobilize into an enemy area resolves through the engine's M7.3 placeholder
+> auto-win rather than a real 9-step battle (M8 is only partially landed). The server models none
+> of this itself — it relays whatever events the engine emits — so when M8 replaces the stub, the
+> server absorbs it as new codec entries flagged by the §4.3 contract test, nothing structural.
+
+> Bootstrap is the most engine-coupled part of the server. It is intentionally isolated in
+> `bootstrap/` so that churn stays contained, but note the coupling is now much smaller than this
+> section originally assumed: `newGame(players, ruleset, seed)` is a stable public signature, and
+> everything past it is the same command flow the rest of the server already handles.
 
 ---
 
 ## 10. Staying decoupled from an actively-developing engine
 
-The engine will keep changing (M5→M13: new commands, events, frames, whole subsystems like
-combat and Brood War). The server survives that by construction:
+The engine will keep changing (M8→M13 remain: real combat, research/modules/special orders,
+Event-card effects, the persistence upgrade, Brood War, variants — new commands, events, frames,
+whole subsystems). The server survives that by construction:
 
 - **Facade-only dependency** (§3): imports limited to `engine.Engine` + public sealed types;
   enforced by an import/ArchUnit test. New engine *internals* are invisible.
@@ -501,9 +545,13 @@ Mirror the engine's layered, evidence-driven testing ethos:
 1. **Spectator viewpoint (§6.1).** Needs an engine addition (a public/spectator redaction) for a
    clean answer. Decide: pursue the engine change, ship player-only for now, or accept the
    fragile interim projection. *Recommend: request the engine change; ship player-only meanwhile.*
-2. **Main-source fixture access (§9).** The fixtures the server needs to bootstrap live in engine
-   test sources. Decide whether the engine exposes a main-source fixture factory or the server
-   carries its own builder over public state types.
+2. **Main-source fixture access (§9). — Largely resolved.** Production bootstrap no longer needs a
+   fixture at all: `GameState.newGame(players, ruleset, seed)` is a main-source factory (engine
+   M6), so the server creates real games from scratch and drives Setup via commands. What remains
+   is only *test* ergonomics — a server test that wants to start at a specific mid-game state can't
+   see the engine's test-scope `GameStateBuilder`. Decide among: drive there via commands from
+   `newGame` (always works, sometimes verbose), have the engine publish a `test-fixtures` artifact,
+   or carry a small server-side builder over public state types. Not a blocker either way.
 3. **Framework (§3.1).** Confirm Javalin vs. plain `jdk.httpserver` vs. Spring — a reversible call
    scoped to `http/`+`stream/`. *Recommend: Javalin.*
 4. **JSON library / discriminator convention (§4).** Jackson polymorphic types vs. extending the
@@ -524,12 +572,13 @@ Mirror the engine's layered, evidence-driven testing ethos:
 
 To prove the shell the way the engine proved its spine (a walking skeleton first):
 
-1. **`GameHost` + single-writer pipeline** over an engine `Engine` + a fixture-bootstrapped
-   `GameState`. No HTTP yet — drive it from a test.
-2. **Command codec + contract test** for the currently-existing commands (Planning/Execution/Build
-   set). This is where the engine-drift alarm is installed early.
+1. **`GameHost` + single-writer pipeline** over an engine `Engine` + a `GameState.newGame`-
+   bootstrapped state (§9). No HTTP yet — drive it from a test.
+2. **Command codec + contract test** for the currently-existing commands — all **26** variants
+   (Setup, Planning, Execution/Build, Mobilize), not just the round-loop set. This is where the
+   engine-drift alarm is installed early, before combat (M8) grows the surface further.
 3. **`POST /commands` + `GET /api/legal-commands` + `GET /api/status`** over the chosen framework:
-   a client can now drive one game to completion of the current no-combat round.
+   a client can now drive one game from `newGame` through Setup and a full no-combat round.
 4. **`GET /api/events` (SSE) + per-subscriber redaction + `seq`**: the observe channel, with two
    seats seeing correctly-divergent redacted feeds.
 5. **`GET /api/view` + `Last-Event-ID` resume:** bootstrap and reconnect.
@@ -539,4 +588,8 @@ That slice exercises every load-bearing decision in this document — the single
 the codec seam, per-player redaction on the wire, and the bootstrap/reconnect split — against the
 engine as it exists *today*, and adds new engine milestones (combat, Brood War) with, at most,
 new command-codec entries.
+
+> The staged, milestone-by-milestone version of this slice — with per-milestone tasks, exit
+> criteria, and the concrete hurdles each one clears — lives in
+> [`implementation/plan.md`](implementation/plan.md).
 </content>
