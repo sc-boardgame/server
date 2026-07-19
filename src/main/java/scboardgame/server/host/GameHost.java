@@ -97,17 +97,45 @@ public final class GameHost implements AutoCloseable {
         this(catalog, new EngineImpl(catalog), initial, journal);
     }
 
+    /**
+     * As the 3-arg constructor, but with an explicit {@link Engine} (test doubles) or a {@code
+     * journal} that already carries history (S6's restart-recovery path: {@code
+     * DurableJournal.load}'s populated journal, {@code initial} being the state that fold already
+     * rebuilt). Resumes both the published watermark and the seq counter from {@code journal}
+     * itself (S6 Hazard A) rather than assuming a brand-new game: {@link #resumeSeqFrom} reads the
+     * journal's own last entry, so a fresh, empty {@code journal} (S1's only case until now)
+     * degenerates to exactly the old hardcoded behavior — {@code watermark = 0}, {@code nextSeq =
+     * 1} — and a populated one resumes past whatever it already recorded, with no double-append and
+     * no seq collision/gap.
+     */
     public GameHost(Catalog catalog, Engine engine, GameState initial, Journal journal) {
         this.catalog = catalog;
         this.engine = engine;
-        this.current = new AtomicReference<>(new Committed(initial, 0));
+        long resumeSeq = resumeSeqFrom(journal);
+        this.current = new AtomicReference<>(new Committed(initial, resumeSeq));
         this.journal = journal;
-        this.nextSeq = new AtomicLong(1);
+        this.nextSeq = new AtomicLong(resumeSeq + 1);
         this.writer = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "game-host-writer");
             thread.setDaemon(true);
             return thread;
         });
+    }
+
+    /**
+     * The seq {@code journal} already reflects — its last entry's own last seq, or {@code 0} if
+     * {@code journal} is empty (a brand-new game). {@code GameHost} resumes its watermark and its
+     * {@code nextSeq} counter from exactly this value (S6 Hazard A: a restarted {@code GameHost}
+     * must neither re-assign a seq a persisted entry already owns, nor report a watermark of
+     * {@code 0} for a state that already reflects real committed history).
+     */
+    private static long resumeSeqFrom(Journal journal) {
+        List<Journal.Entry> entries = journal.entriesFrom(0);
+        if (entries.isEmpty()) {
+            return 0;
+        }
+        Journal.Entry last = entries.get(entries.size() - 1);
+        return last.firstSeq() + last.events().size() - 1;
     }
 
     /** The catalog the {@link Engine} was constructed with; fixed for the process's life. */

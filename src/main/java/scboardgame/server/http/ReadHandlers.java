@@ -4,16 +4,15 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import engine.command.Command;
 import engine.state.PlayerId;
-import engine.state.Ruleset;
 import io.javalin.http.Context;
 import io.javalin.router.JavalinDefaultRoutingApi;
 import java.util.List;
 import java.util.Optional;
-import scboardgame.server.auth.Seats;
 import scboardgame.server.codec.CatalogJson;
 import scboardgame.server.codec.CommandCodec;
 import scboardgame.server.codec.OutboundJson;
 import scboardgame.server.host.GameHost;
+import scboardgame.server.host.GameHostRegistry;
 import scboardgame.server.host.GameStatus;
 
 /**
@@ -26,25 +25,25 @@ import scboardgame.server.host.GameStatus;
  * (architecture.md §6), never a spoofable query parameter. {@code status}/{@code catalog}/{@code
  * meta}/{@code health} carry no viewpoint at all (they're either derived facts safe for any seat,
  * or static/non-secret metadata) and so require no token.
+ *
+ * <p><b>S6:</b> {@code legal-commands}/{@code status}/{@code meta} resolve the live {@link
+ * GameHostRegistry.Session} fresh on every request, so a {@code POST /admin/bootstrap} swap is
+ * visible to the very next read (same reasoning as {@link CommandHandler}). {@code catalog} stays
+ * cached from whichever {@code Catalog} the registry's session held at construction time — the
+ * catalog is fixed for the whole process regardless of which game is currently live (S6's {@code
+ * bootstrap.AdminHandlers} always provisions against the one shared {@code Catalog}, never a
+ * different one), so there is nothing to re-read per request there.
  */
 public final class ReadHandlers {
 
-    private final GameHost host;
-    private final Seats seats;
-    private final List<PlayerId> players;
-    private final String gameId;
-    private final Ruleset ruleset;
+    private final GameHostRegistry registry;
     private final String catalogJson;
 
-    public ReadHandlers(GameHost host, Seats seats, List<PlayerId> players, String gameId, Ruleset ruleset) {
-        this.host = host;
-        this.seats = seats;
-        this.players = players;
-        this.gameId = gameId;
-        this.ruleset = ruleset;
+    public ReadHandlers(GameHostRegistry registry) {
+        this.registry = registry;
         // The catalog is fixed for the process's life (immutable/cacheable, architecture.md §8) —
         // computed once here rather than re-exported on every request.
-        this.catalogJson = CatalogJson.toJson(host.catalog());
+        this.catalogJson = CatalogJson.toJson(registry.current().host().catalog());
     }
 
     /** Registers all five read endpoints on {@code routes} (see {@link CommandHandler#register} for why). */
@@ -63,8 +62,9 @@ public final class ReadHandlers {
      * any purchase/build command, not the full payment space.
      */
     private void legalCommands(Context ctx) {
-        PlayerId seat = BearerAuth.requireSeat(ctx, seats);
-        List<Command> commands = host.legalCommands(seat);
+        GameHostRegistry.Session session = registry.current();
+        PlayerId seat = BearerAuth.requireSeat(ctx, session.seats());
+        List<Command> commands = session.host().legalCommands(seat);
         ObjectNode body = OutboundJson.mapper().createObjectNode();
         body.put("apiVersion", OutboundJson.API_VERSION);
         ArrayNode array = body.putArray("commands");
@@ -80,7 +80,7 @@ public final class ReadHandlers {
      * from {@code flow.stack()} (architecture.md §8).
      */
     private void status(Context ctx) {
-        GameStatus status = host.status();
+        GameStatus status = registry.current().host().status();
         ObjectNode body = OutboundJson.mapper().createObjectNode();
         body.put("apiVersion", OutboundJson.API_VERSION);
         body.put("round", status.round());
@@ -102,20 +102,21 @@ public final class ReadHandlers {
     /**
      * {@code {"apiVersion":1,"gameId":"<uuid>","players":["<leader>", ...],"ruleset":{...}}} —
      * non-secret metadata; deliberately never includes a token (that would defeat the whole point
-     * of {@link Seats} — see architecture.md §8's "non-secret" note). {@code ruleset} is the fixed
+     * of {@code Seats} — see architecture.md §8's "non-secret" note). {@code ruleset} is the fixed
      * table configuration handed in at bootstrap (Brood War toggle + active variants) — never
-     * changes once the game starts, so it's carried here directly rather than read off {@code
-     * GameHost}'s live state.
+     * changes once the game starts, so it's read from the live {@link GameHostRegistry.Session}
+     * rather than cached at construction (S6: a {@code POST /admin/bootstrap} swap changes it).
      */
     private void meta(Context ctx) {
+        GameHostRegistry.Session session = registry.current();
         ObjectNode body = OutboundJson.mapper().createObjectNode();
         body.put("apiVersion", OutboundJson.API_VERSION);
-        body.put("gameId", gameId);
+        body.put("gameId", session.gameId());
         ArrayNode playerArray = body.putArray("players");
-        for (PlayerId player : players) {
+        for (PlayerId player : session.players()) {
             playerArray.add(player.leader());
         }
-        body.set("ruleset", OutboundJson.encode(ruleset));
+        body.set("ruleset", OutboundJson.encode(session.ruleset()));
         ctx.json(body);
     }
 

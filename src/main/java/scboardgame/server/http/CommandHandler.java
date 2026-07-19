@@ -9,10 +9,10 @@ import io.javalin.http.Context;
 import io.javalin.router.JavalinDefaultRoutingApi;
 import java.util.List;
 import scboardgame.server.auth.CommandActor;
-import scboardgame.server.auth.Seats;
 import scboardgame.server.codec.CommandCodec;
 import scboardgame.server.codec.OutboundJson;
 import scboardgame.server.host.GameHost;
+import scboardgame.server.host.GameHostRegistry;
 
 /**
  * {@code POST /api/commands} (architecture.md §2.3, §8) — the one control endpoint. Pipeline:
@@ -36,15 +36,19 @@ import scboardgame.server.host.GameHost;
  *
  * <p><b>409 vs 422:</b> 409 is reserved for a genuine future state-conflict (none exists yet); an
  * engine rule refusal is always 422 Unprocessable Entity, per the phase doc's recommendation.
+ *
+ * <p><b>S6:</b> resolves the live {@code (GameHost, Seats)} pair from {@link GameHostRegistry}
+ * fresh on every request (one {@link GameHostRegistry#current()} read per request, so a request is
+ * never torn between an old and a new session) rather than capturing them at construction — the
+ * seam that lets {@code POST /admin/bootstrap} replace the live game and have the very next
+ * command land against it, with no server restart.
  */
 public final class CommandHandler {
 
-    private final GameHost host;
-    private final Seats seats;
+    private final GameHostRegistry registry;
 
-    public CommandHandler(GameHost host, Seats seats) {
-        this.host = host;
-        this.seats = seats;
+    public CommandHandler(GameHostRegistry registry) {
+        this.registry = registry;
     }
 
     /**
@@ -58,14 +62,15 @@ public final class CommandHandler {
     }
 
     private void handle(Context ctx) {
-        PlayerId seat = BearerAuth.requireSeat(ctx, seats);
+        GameHostRegistry.Session session = registry.current();
+        PlayerId seat = BearerAuth.requireSeat(ctx, session.seats());
         Command command = CommandCodec.decode(ctx.body());
         PlayerId actor = CommandActor.actorOf(command);
         if (!actor.equals(seat)) {
             throw new ForbiddenException(
                     "seat token authorizes \"" + seat.leader() + "\" to act, not \"" + actor.leader() + "\"");
         }
-        switch (host.submit(seat, command)) {
+        switch (session.host().submit(seat, command)) {
             case GameHost.Accepted accepted -> ctx.status(200).json(acceptedBody(accepted));
             case GameHost.Refused refused -> ctx.status(422).json(OutboundJson.rejectionEnvelope(refused.rejection()));
         }
