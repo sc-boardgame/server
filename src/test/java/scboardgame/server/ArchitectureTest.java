@@ -48,6 +48,11 @@ class ArchitectureTest {
         "com.fasterxml.jackson..",
         "io.javalin..",
         "org.eclipse.jetty..",
+        // Not a server-chosen library dependency in its own right — the engine's public facade
+        // (GameState.newGame, Ruleset) exposes org.pcollections types directly (PVector/PSet), so
+        // this is a legitimate transitive part of the engine's public API surface, same as
+        // engine.state itself. Internals under engine.reduce../engine.effect.. stay banned.
+        "org.pcollections..",
     };
 
     @Test

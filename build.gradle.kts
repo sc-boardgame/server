@@ -20,6 +20,11 @@ dependencies {
     // declares no group/version yet — substituted onto the included build's root project.
     implementation("sc-boardgame:engine")
 
+    // The engine declares this as `implementation` (non-transitive), but its own public facade
+    // (`GameState.newGame`, `Ruleset`) traffics in `PVector`/`PSet` directly, so the server needs
+    // it on its own compile classpath too. Pinned to the same version the engine uses.
+    implementation("org.pcollections:pcollections:4.0.2")
+
     // JSON (plan.md §7 decision).
     implementation("com.fasterxml.jackson.core:jackson-databind:2.22.1")
 
