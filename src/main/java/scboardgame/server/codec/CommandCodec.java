@@ -1,0 +1,153 @@
+package scboardgame.server.codec;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import engine.command.Command;
+import java.lang.reflect.RecordComponent;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The inbound (client → engine) command codec (architecture.md §4.2): the <b>one</b> place that
+ * enumerates the {@code Command} variants. A command arrives as {@code {"@type": "<SimpleName>",
+ * …fields}}; this class looks the {@code @type} up in {@link #REGISTRY}, then reconstructs every
+ * field generically through {@link IdCodec#decode} (ids, enums, the sealed {@code Upgrade}, the
+ * {@code Attachment} payload, the {@code Map<ResourceCardId, Integer>} payment as an array of
+ * entries — all recursively). It also exposes the symmetric outbound encoder so command round-trip
+ * tests and {@code GET /legal-commands} (S3) can serialize {@code Command}s.
+ *
+ * <h2>Discriminator split (architecture.md §4.4 — decided once, applied everywhere)</h2>
+ * Inbound commands use {@code "@type"} as the top-level variant selector; every other sealed union
+ * (outbound events/rejections/state unions <em>and</em> inbound nested unions like {@code Upgrade}
+ * and {@code ResourceCardId}) uses {@code "@kind"}. So a purchase command reads
+ * {@code {"@type":"PurchaseBuildingOrModule", "upgrade":{"@kind":"Building","id":"…"}, …}}. (The
+ * {@code @} prefix keeps both tags collision-proof against real components named {@code type}/{@code
+ * kind} — {@code PlaceOrder.type}, {@code GameEnded.kind} — a deviation from architecture.md §4.4's
+ * bare {@code "type"}/{@code "kind"} forced by the actual engine shapes.)
+ *
+ * <h2>Strictness</h2>
+ * An unknown {@code type}, a missing/extra field, an unparseable id, or a wrong node type throws
+ * {@link DecodeError} (S3 → HTTP 400). The codec never guesses or partially constructs a command.
+ * It guarantees <em>well-formedness</em> only; a well-formed but illegal command flows to {@code
+ * reduce} and returns a {@link engine.command.Rejection}.
+ *
+ * <p>{@link #REGISTRY} is hand-maintained on purpose: adding an engine {@code Command} means adding
+ * one line here, and {@code CodecContractTest} fails the build (naming the uncovered variant) if a
+ * new permitted subtype is ever missing — the drift alarm.
+ */
+public final class CommandCodec {
+
+    /**
+     * The top-level command discriminator key. Uses a leading {@code @} (see {@link
+     * OutboundJson#KIND_KEY}) so it can never collide with a real component name — {@code
+     * Command.PlaceOrder} has a component literally named {@code type}.
+     */
+    public static final String TYPE_KEY = "@type";
+
+    private static final Map<String, Class<? extends Command>> REGISTRY = buildRegistry();
+
+    private CommandCodec() {
+    }
+
+    private static Map<String, Class<? extends Command>> buildRegistry() {
+        LinkedHashMap<String, Class<? extends Command>> registry = new LinkedHashMap<>();
+        // Setup / Galaxy (SET-*/GAL-*).
+        register(registry, Command.ChooseFaction.class);
+        register(registry, Command.PlacePlanet.class);
+        register(registry, Command.PlaceBase.class);
+        register(registry, Command.DeclineBasePlacement.class);
+        register(registry, Command.PlaceZAxisRoute.class);
+        register(registry, Command.PlaceStartingForces.class);
+        // Planning (PLAN-*).
+        register(registry, Command.PlaceOrder.class);
+        // Execution (EXEC-*).
+        register(registry, Command.RevealOrder.class);
+        register(registry, Command.ExecuteOrder.class);
+        register(registry, Command.TakeEventCardOption.class);
+        register(registry, Command.PassBuildStep.class);
+        // Build (BLD-*).
+        register(registry, Command.BuildWorkers.class);
+        register(registry, Command.BuildTransport.class);
+        register(registry, Command.BuildUnit.class);
+        register(registry, Command.BuildBase.class);
+        register(registry, Command.PurchaseBuildingOrModule.class);
+        // Mobilize (MOB-*).
+        register(registry, Command.MoveUnit.class);
+        register(registry, Command.TransportUnit.class);
+        register(registry, Command.LiftBase.class);
+        register(registry, Command.PassMobilizeStep.class);
+        // Voluntary destruction (UNIT-BG-070).
+        register(registry, Command.DestroyUnit.class);
+        register(registry, Command.DestroyBase.class);
+        register(registry, Command.DestroyTransport.class);
+        // Regrouping (REGR-*).
+        register(registry, Command.PlayEventCard.class);
+        register(registry, Command.DeclineEventCards.class);
+        register(registry, Command.DiscardCombatCards.class);
+        return Collections.unmodifiableMap(registry);
+    }
+
+    private static void register(Map<String, Class<? extends Command>> registry, Class<? extends Command> variant) {
+        registry.put(variant.getSimpleName(), variant);
+    }
+
+    /** The set of command {@code type} discriminators this codec decodes; the contract test checks it. */
+    public static Set<String> registeredTypes() {
+        return REGISTRY.keySet();
+    }
+
+    /** Parses a JSON string into a {@code Command}, strictly. Malformed JSON is itself a {@link DecodeError}. */
+    public static Command decode(String json) {
+        JsonNode node;
+        try {
+            node = OutboundJson.mapper().readTree(json);
+        } catch (JsonProcessingException e) {
+            throw new DecodeError("not well-formed JSON", e);
+        }
+        return decode(node);
+    }
+
+    /** Reconstructs a {@code Command} from a parsed JSON tree, strictly (architecture.md §4.2). */
+    public static Command decode(JsonNode node) {
+        if (node == null || !node.isObject()) {
+            throw new DecodeError("a command must be a JSON object");
+        }
+        JsonNode typeNode = node.get(TYPE_KEY);
+        if (typeNode == null || !typeNode.isTextual()) {
+            throw new DecodeError("a command must carry a string \"" + TYPE_KEY + "\" discriminator");
+        }
+        String type = typeNode.textValue();
+        Class<? extends Command> variant = REGISTRY.get(type);
+        if (variant == null) {
+            throw new DecodeError("unknown command type \"" + type + "\"");
+        }
+        return variant.cast(IdCodec.decodeRecordObject(variant, node, TYPE_KEY));
+    }
+
+    /** Serializes a {@code Command} as {@code {"@type": "<SimpleName>", …fields}} (symmetry with {@link #decode}). */
+    public static ObjectNode encode(Command command) {
+        ObjectNode object = OutboundJson.mapper().createObjectNode();
+        object.put(TYPE_KEY, command.getClass().getSimpleName());
+        for (RecordComponent component : command.getClass().getRecordComponents()) {
+            object.set(component.getName(), OutboundJson.encode(invoke(component, command)));
+        }
+        return object;
+    }
+
+    /** Convenience string form of {@link #encode(Command)}. */
+    public static String encodeToString(Command command) {
+        return encode(command).toString();
+    }
+
+    private static Object invoke(RecordComponent component, Object target) {
+        try {
+            return component.getAccessor().invoke(target);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(
+                    "failed to read component " + component.getName() + " of " + target.getClass(), e);
+        }
+    }
+}
