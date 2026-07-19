@@ -166,6 +166,34 @@ public final class OutboundJson {
         return envelope;
     }
 
+    /**
+     * The S5 {@code GET /api/view} envelope: {@code {"apiVersion", "seq": <watermark>, "view":
+     * <PlayerView>}} — {@code seq} is the resume point a client's next {@code Last-Event-ID} SSE
+     * connection should use (the highest journal {@code seq} already reflected in {@code view},
+     * read atomically with it by {@code GameHost.viewWithWatermark} — architecture.md §5.4/§6).
+     */
+    public static ObjectNode viewEnvelope(long watermark, PlayerView view) {
+        ObjectNode envelope = viewEnvelope(view);
+        envelope.put("seq", watermark);
+        return envelope;
+    }
+
+    /**
+     * The S5 re-bootstrap control signal (architecture.md §5.4's "too far behind / cold client"):
+     * {@code {"apiVersion", "watermark": <seq>}}, sent as the data of a distinct SSE {@code
+     * bootstrap-required} event (never as a normal {@code message}/{@code eventEnvelope} delivery,
+     * so a client can't mistake it for a real redacted event). {@code watermark} is the {@code seq}
+     * the server was at when it gave up on replaying from the retained window — a client fetches
+     * {@code GET /api/view} next and resumes the live feed from <em>that</em> fresh snapshot's own
+     * {@code seq} (which will be at least this one), never from this value directly.
+     */
+    public static ObjectNode bootstrapRequiredEnvelope(long watermark) {
+        ObjectNode envelope = NODES.objectNode();
+        envelope.put("apiVersion", API_VERSION);
+        envelope.put("watermark", watermark);
+        return envelope;
+    }
+
     /** The refusal envelope: {@code {"apiVersion", "rejection": <kind-tagged rejection, RuleId as name()>}}. */
     public static ObjectNode rejectionEnvelope(Rejection rejection) {
         ObjectNode envelope = NODES.objectNode();

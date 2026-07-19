@@ -33,8 +33,17 @@ import java.util.concurrent.atomic.AtomicReference;
  * {@code seq} is assigned, and the only place a raw {@link Event} is turned into a {@link
  * RedactedEvent} (fan-out). Reads ({@link #viewFor}, {@link #legalCommands}, {@link #status}) never
  * touch the writer thread at all: each takes one {@code current.get()} (a single volatile read of
- * an immutable snapshot) and computes against it on the calling thread, so a reader can never
- * observe a torn state — at worst a slightly stale-but-consistent one.
+ * an immutable {@link Committed} snapshot) and computes against it on the calling thread, so a
+ * reader can never observe a torn state — at worst a slightly stale-but-consistent one.
+ *
+ * <p><b>The {@code (state, watermark)} pair (S5 Hazard A).</b> {@link #current} holds not just the
+ * {@code GameState} but a {@link Committed} bundling it with the highest journal {@code seq} that
+ * state already reflects. Bundling both behind the one {@code AtomicReference} — rather than a
+ * separate {@code GameState} reference and a separate {@code seq} counter read independently — is
+ * what lets {@link #viewWithWatermark} hand a bootstrap/reconnect client a {@code (view, seq)} pair
+ * that can never disagree: reading them from two different atomics would leave a window where a
+ * commit lands between the two reads, producing a watermark that outruns (or trails) the view it's
+ * paired with — exactly the gap/duplicate hazard {@code GET /api/view} exists to prevent.
  */
 public final class GameHost implements AutoCloseable {
 
@@ -54,9 +63,31 @@ public final class GameHost implements AutoCloseable {
     public record Refused(Rejection rejection) implements SubmitResult {
     }
 
+    /**
+     * The published state bundled with the highest journal {@code seq} it already reflects
+     * (S5 Hazard A, architecture.md §5.4/§6): the single unit ever behind {@link #current}, so a
+     * reader that takes one {@link AtomicReference#get()} always sees a {@code (state, watermark)}
+     * pair that came from the very same commit — never a watermark read a moment after (or before)
+     * the state it's paired with, which is what would let a client resume the live stream either
+     * past an event its bootstrap snapshot never showed (a silent gap) or duplicate one it did.
+     * {@code lastSeq} is {@code 0} before any command has ever been accepted (no journal entry
+     * exists yet, so there is nothing to resume past).
+     */
+    private record Committed(GameState state, long lastSeq) {
+    }
+
+    /**
+     * The bootstrap/reconnect read S5's {@code GET /api/view} needs: {@code view} and {@code
+     * watermark} came from the exact same {@link Committed} snapshot (one {@code current.get()}),
+     * so a client that resumes the live feed from {@code watermark + 1} can never see a gap or a
+     * duplicate relative to what {@code view} already shows it.
+     */
+    public record ViewSnapshot(PlayerView view, long watermark) {
+    }
+
     private final Catalog catalog;
     private final Engine engine;
-    private final AtomicReference<GameState> current;
+    private final AtomicReference<Committed> current;
     private final Journal journal;
     private final AtomicLong nextSeq;
     private final CopyOnWriteArrayList<Subscriber> subscribers = new CopyOnWriteArrayList<>();
@@ -69,7 +100,7 @@ public final class GameHost implements AutoCloseable {
     public GameHost(Catalog catalog, Engine engine, GameState initial, Journal journal) {
         this.catalog = catalog;
         this.engine = engine;
-        this.current = new AtomicReference<>(initial);
+        this.current = new AtomicReference<>(new Committed(initial, 0));
         this.journal = journal;
         this.nextSeq = new AtomicLong(1);
         this.writer = Executors.newSingleThreadExecutor(runnable -> {
@@ -116,7 +147,7 @@ public final class GameHost implements AutoCloseable {
      * {@link #current}, {@link #nextSeq}, or {@link #journal} at all.
      */
     private SubmitResult applyOnWriter(PlayerId actor, Command command) {
-        GameState state = current.get();
+        GameState state = current.get().state();
         ReduceResult result = engine.reduce(state, command);
         return switch (result) {
             case ReduceResult.Refused refused -> new Refused(refused.rejection());
@@ -124,7 +155,8 @@ public final class GameHost implements AutoCloseable {
                 List<Event> events = reduced.events();
                 long firstSeq = nextSeq.getAndAdd(events.size());
                 journal.append(firstSeq, command, events);
-                current.set(reduced.state());
+                long lastSeq = firstSeq + events.size() - 1;
+                current.set(new Committed(reduced.state(), lastSeq));
                 List<RedactedEvent> callerEvents = fanOut(firstSeq, events, actor);
                 yield new Accepted(firstSeq, callerEvents);
             }
@@ -159,17 +191,17 @@ public final class GameHost implements AutoCloseable {
 
     /** A redacted bootstrap/reconnect snapshot for {@code player} (architecture.md §6). */
     public PlayerView viewFor(PlayerId player) {
-        return engine.viewFor(current.get(), player);
+        return engine.viewFor(current.get().state(), player);
     }
 
     /** What {@code player} may legally do right now; a straight passthrough of {@code Engine.legalCommands}. */
     public List<Command> legalCommands(PlayerId player) {
-        return engine.legalCommands(current.get(), player);
+        return engine.legalCommands(current.get().state(), player);
     }
 
     /** Round/phase/current-player, derived purely from {@code flow.stack()} (architecture.md §8). */
     public GameStatus status() {
-        return GameStatus.of(current.get());
+        return GameStatus.of(current.get().state());
     }
 
     /**
@@ -179,7 +211,29 @@ public final class GameHost implements AutoCloseable {
      * admin/debug tooling, and tests.
      */
     public GameState currentState() {
-        return current.get();
+        return current.get().state();
+    }
+
+    /**
+     * The highest journal {@code seq} reflected in the currently published state (S5 Hazard A) —
+     * {@code 0} before any command has ever been accepted. A live SSE reconnect (S5's {@code
+     * subscribe-then-backfill}) reads this <em>after</em> registering its {@link Subscriber} so
+     * every event with {@code seq > watermark()} at that point is guaranteed to still arrive on
+     * the live feed (see {@code stream.SseChannel}'s own note on why that ordering is safe).
+     */
+    public long watermark() {
+        return current.get().lastSeq();
+    }
+
+    /**
+     * The bootstrap/reconnect read (S5 Hazard A): {@code player}'s redacted {@link PlayerView} and
+     * the {@code seq} watermark it was computed from, read from one {@code current.get()} so the
+     * two can never disagree — the atomicity {@code GET /api/view} depends on to hand a client a
+     * resume point that is neither a gap nor a duplicate relative to what the view already shows.
+     */
+    public ViewSnapshot viewWithWatermark(PlayerId player) {
+        Committed committed = current.get();
+        return new ViewSnapshot(engine.viewFor(committed.state(), player), committed.lastSeq());
     }
 
     public Journal journal() {

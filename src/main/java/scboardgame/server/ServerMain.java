@@ -16,6 +16,7 @@ import scboardgame.server.host.Journal;
 import scboardgame.server.http.CommandHandler;
 import scboardgame.server.http.HttpErrorHandling;
 import scboardgame.server.http.ReadHandlers;
+import scboardgame.server.http.ViewHandler;
 import scboardgame.server.stream.SseChannel;
 
 /**
@@ -104,6 +105,7 @@ public final class ServerMain {
         Javalin app = Javalin.create(config -> {
             new CommandHandler(host, seats).register(config.routes);
             new ReadHandlers(host, seats, provisioned.seats(), gameId, provisioned.ruleset()).register(config.routes);
+            new ViewHandler(host, seats).register(config.routes);
             new SseChannel(host, seats, sseSubscriberCapacity).register(config.routes);
             HttpErrorHandling.register(config.routes);
         });
