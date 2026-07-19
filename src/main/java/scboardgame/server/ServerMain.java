@@ -16,6 +16,7 @@ import scboardgame.server.host.Journal;
 import scboardgame.server.http.CommandHandler;
 import scboardgame.server.http.HttpErrorHandling;
 import scboardgame.server.http.ReadHandlers;
+import scboardgame.server.stream.SseChannel;
 
 /**
  * Entry point (S3): constructs one {@link GameHost} from {@link Bootstrap}, mints one {@link
@@ -78,6 +79,17 @@ public final class ServerMain {
      * @param seed    the {@code Rng} seed the provisioned game starts from
      */
     public static Running start(int port, long seed) {
+        return start(port, seed, SseChannel.DEFAULT_SUBSCRIBER_CAPACITY);
+    }
+
+    /**
+     * As {@link #start(int, long)}, but with an explicit {@code sseSubscriberCapacity} — every SSE
+     * connection's {@link scboardgame.server.host.Subscriber} queue size. Only real callers use the
+     * 2-arg overload (production default, {@link SseChannel#DEFAULT_SUBSCRIBER_CAPACITY}); this one
+     * exists so a test can force S4's overflow/drop-connection path deterministically with a tiny
+     * capacity instead of waiting on genuine socket backpressure.
+     */
+    public static Running start(int port, long seed, int sseSubscriberCapacity) {
         Catalog catalog = CatalogFixtures.m1Stub();
         Bootstrap.Provisioned provisioned = Bootstrap.twoPlayerBaseGame(seed);
         Journal journal = new InMemoryJournal(
@@ -92,6 +104,7 @@ public final class ServerMain {
         Javalin app = Javalin.create(config -> {
             new CommandHandler(host, seats).register(config.routes);
             new ReadHandlers(host, seats, provisioned.seats(), gameId, provisioned.ruleset()).register(config.routes);
+            new SseChannel(host, seats, sseSubscriberCapacity).register(config.routes);
             HttpErrorHandling.register(config.routes);
         });
         app.start(port);
