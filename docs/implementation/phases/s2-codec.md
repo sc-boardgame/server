@@ -54,13 +54,16 @@ record PurchaseBuildingOrModule(PlayerId player, OrderId order, Upgrade upgrade,
 ```
 
 **Id shapes the codec must round-trip** ([plan Hurdle 2](../plan.md#3-hurdles-and-which-milestone-clears-each)):
-- *Single-component (scalar-unwrap):* `PlayerId(String)`, `PlanetId`, `CardId(int)`, `UnitId`,
-  `BaseId`, `TransportId`, `RouteId`, `EventCardId`, `UnitDefId(String)`, `ModuleDefId`,
-  `BuildingDefId` → encode as the bare scalar (matches the catalog dump's convention).
+- *Single-component (scalar-unwrap):* `PlayerId(String)`, `PlanetId`, `CardId(int)`, `RouteId`,
+  `EventCardId`, `UnitDefId(String)`, `BuildingDefId` → encode as the bare scalar (matches the
+  catalog dump's convention).
 - *Composite (structured object):* `OrderId(PlayerId owner, OrderType type, boolean special, int index)`,
-  `RouteEndpoint(PlanetId planet, Side side)`, and the sealed `ResourceCardId`
+  `RouteEndpoint(PlanetId planet, Side side)`, **`UnitId(UnitDefId, int)`**, **`BaseId(PlayerId, int)`**,
+  **`TransportId(PlayerId, int)`**, **`ModuleDefId(Race, ModuleType)`** (these four were misclassified
+  as scalar in an earlier draft — verified composite against `engine.state`/`engine.catalog` at S2),
+  and the sealed `ResourceCardId`
   (`AreaResourceCardId(PlanetId planet, int areaIndex)` | `PermanentResourceId(PlayerId owner, int index)`)
-  → encode as objects (the sealed one with a `kind` discriminator). These **cannot** flatten to one
+  → encode as objects (the sealed one with a `@kind` discriminator). These **cannot** flatten to one
   string.
 - *Enums:* `Faction`, `OrderType`, `Side`, `BuildStep`, `SetupStep`, `Race`, `Variant`, `RuleId` →
   `name()` strings.
@@ -130,9 +133,50 @@ record PurchaseBuildingOrModule(PlayerId player, OrderId order, Upgrade upgrade,
 - The nested payload records (`Attachment`, the `PurchaseBuildingOrModule` target, `PlaceStartingForces`'s
   roster, `CardPayment` on build events) are ordinary records — reflection handles them; just make
   sure `IdCodec` is consulted for any id-typed component inside them.
-- Pick the discriminator key once: architecture uses `"type"` for inbound commands and `"kind"` for
-  outbound sealed unions (matching `CatalogExporter`). Keep that split or unify — but decide once and
-  apply everywhere ([plan §7 decision 2](../plan.md#7-open-decisions-to-make-before-s0)).
-- Jackson can't see Java record components' parameter names without `-parameters` (or explicit
-  `@JsonProperty`). Compile with `-parameters` (the engine already does) or drive serialization off
-  `getRecordComponents()` directly.
+- Pick the discriminator key once: inbound commands use `@type`, every other sealed union uses
+  `@kind`. **The keys are `@`-prefixed** (not bare `"type"`/`"kind"` as architecture §4.4 originally
+  said): real engine components are named `type` (`Command.PlaceOrder`) and `kind` (`GameEnded`,
+  `Frame.GameOverFrame`), so a bare tag key collides — silently dropped outbound, misread inbound. The
+  `@` prefix isn't a legal Java identifier, so it's collision-proof. (architecture §4.4 has been
+  corrected to match.)
+- **The engine is compiled WITHOUT `-parameters`** (only `-Xlint:all`) — the earlier "(the engine
+  already does)" was wrong. Jackson therefore can't read engine records' constructor parameter names,
+  and adding `-parameters` to the *server* build doesn't help (engine `.class` files are already
+  compiled). Drive the codec off `Class.getRecordComponents()` — record *component* names are always
+  retained in the class file regardless of `-parameters`, which is what the S2 codec does.
+
+---
+
+## As implemented (S2 — done)
+
+Shipped in commit "S2: serialization boundary (codec) + sealed-subtype drift alarm".
+`./gradlew build` green; 36 tests (26 new). Facade ban intact (codec imports only allowed engine
+roots + Jackson + java + pcollections).
+
+- **Verified permitted-subtype counts** (measured via `getPermittedSubclasses()`, asserted by
+  `CodecContractTest`): `Command` = **26**, `RedactedEvent` = **54**, `Rejection` = **52**.
+- **Classes** (all `scboardgame.server.codec`):
+  - `IdCodec` — `encode(Object) → JsonNode`, `decode(Type, JsonNode) → Object` (the strict generic
+    JSON→value reconstructor every inbound field flows through). Single-component non-sealed id →
+    bare scalar; composite id → object; sealed `ResourceCardId` → object + `@kind`.
+  - `OutboundJson` — `API_VERSION = 1`, `KIND_KEY = "@kind"`, `mapper()`, `encode(Object) → JsonNode`,
+    and envelopes `eventEnvelope(seq, RedactedEvent)`, `viewEnvelope(PlayerView)`,
+    `rejectionEnvelope(Rejection)`. Generic reflection over `getRecordComponents()`.
+  - `CommandCodec` — `TYPE_KEY = "@type"`, `registeredTypes()`, `decode(String|JsonNode) → Command`,
+    `encode(Command) → ObjectNode` / `encodeToString`. Hand-maintained 26-entry `REGISTRY` is the one
+    variant-enumerating seam.
+  - `CatalogJson` — `SCHEMA_VERSION` (= 16), `toJson(Catalog)` passthrough.
+  - `DecodeError extends RuntimeException` — well-formedness failure (S3 → HTTP 400).
+- **Wire shape:** discriminators `@type` (inbound commands) / `@kind` (all other sealed unions,
+  incl. nested `Upgrade`/`ResourceCardId`); `Map` → array of `{"key":…,"value":…}` entries;
+  `Optional` empty → JSON `null` (present-but-null, never omitted); envelopes carry `apiVersion:1`,
+  events also `seq`; commands serialize bare (no envelope) for round-trips / `legal-commands`.
+- **Drift alarm bites:** dropping a registry entry fails `CodecContractTest` naming the variant
+  (`missing a registry entry for: [MoveUnit]`); a permanent `theAlarmBitesWhenAVariantIsDropped`
+  test locks the behavior in. The event/rejection side is a recursive shape-checker that fails
+  naming the path if a variant carries a type the reflective serializer can't walk (catches a new
+  event with an unknown composite id).
+- **Note for S3/S4:** `PlayerView` embeds a full `GameState`, so `viewEnvelope` walks the entire
+  state graph — all records/enums/sealed/collections, covered by the generic pass and exercised by a
+  real harvested `PlayerView`. Keep serving `PlayerView` (never raw `GameState`) — the redaction
+  boundary holds because the redacted forms already blank hidden info.
