@@ -1,12 +1,27 @@
 # Single-Game Server — Implementation Plan (first version)
 
-This document is the **build order** for the server described in
+This document is the **index and build order** for the server described in
 [`../architecture.md`](../architecture.md). `architecture.md` says *what* the server is; this file
 says *what to build first, in what sequence, and why*, and calls out the concrete hurdles each
 milestone clears. It mirrors the discipline of the engine's own
 [`rulesEngine/docs/implementation-plan.md`](../../../rulesEngine/docs/implementation-plan.md):
 walking-skeleton-first, each milestone ends with a clear exit criterion, and the risky
 architectural bets are proven before the easy surface area is filled in.
+
+**This file is the overview; each milestone has its own executable phase document** under
+[`phases/`](phases/), detailed enough for a cold-start coding agent to pick up: engine signatures it
+interoperates with (verified against the engine sources), file-by-file tasks, the exact tests to
+write, and an exit checklist. Read this file for the shape and sequencing, then open the phase file
+for the milestone you're implementing.
+
+**How an agentic team should use this.** The phases are **mostly sequential** (see
+[§6](#6-sequencing-rationale-at-a-glance)): S0→S1→S2 is the critical path and must not be
+parallelized away, since each proves a foundation the next leans on. Within a phase, the file-by-file
+tasks are the parallelizable unit — a phase can be handed to one agent, or its tasks split across a
+small team with the exit checklist as the shared definition of done. Assign **one phase at a time**;
+do not start S3 endpoints before S2's codec and its drift alarm exist. When a phase closes, record
+what shipped (and any correction discovered) in that phase file, the same way the engine appends an
+"As implemented" note to its milestone plans.
 
 Section references of the form (§N) point into [`../architecture.md`](../architecture.md) unless
 noted otherwise. Rule IDs (`PLAN-BG-040`, …) refer to
@@ -178,157 +193,30 @@ conventions.
 
 ---
 
-## 5. Milestones
+## 5. Milestones — the phase map
 
-Each milestone lists its **goal**, **scope/tasks**, **key files** (per the §3 layout:
-`host/ http/ codec/ stream/ auth/ bootstrap/`), and the **exit criterion** that says it's done.
-S0–S2 are the critical path (the spine and the codec); S3–S5 are the endpoint surface and the
-observe/reconnect split; S6 is durability + provisioning hardening.
+Each milestone has its own **executable phase document** in [`phases/`](phases/): goal,
+dependencies, the engine surface it touches (verified signatures), file-by-file tasks, the exact
+tests to write, and an exit checklist. This table is the map; open the linked file to implement.
 
-### S0 — Scaffolding, engine linkage, and the facade ban
-**Goal:** a compiling server project that resolves the engine as a dependency and enforces the
-one load-bearing dependency rule from day one.
+Key files follow the [architecture §3](../architecture.md#3-module--build-layout) layout
+(`host/ http/ codec/ stream/ auth/ bootstrap/`).
 
-- Gradle (Kotlin DSL), **Java 24** toolchain (`JavaLanguageVersion.of(24)`, matching the engine),
-  JUnit 5.
-- Engine linkage via a **composite build** (`includeBuild("../rulesEngine")`) so engine changes are
-  picked up without publishing; leave a published-jar path as a documented fallback (Hurdle 8).
-- The §3 package skeleton: `host/ http/ codec/ stream/ auth/ bootstrap/ ServerMain.java`.
-- The **facade-ban test** (ArchUnit or a simple import scanner): fail if any server class imports
-  `engine.reduce..`, `engine.reduce.decider..`, `engine.reduce.applier..`, or any non-public
-  engine internal (Hurdle 7).
+| Phase | Title | Critical path | Depends on | One-line goal |
+|-------|-------|:---:|-----------|---------------|
+| [S0](phases/s0-scaffolding.md) | Scaffolding, engine linkage, facade ban | ● | — | Compiling project that resolves the engine and enforces facade-only coupling via a build-failing test. |
+| [S1](phases/s1-gamehost-pipeline.md) | `GameHost` + single-writer pipeline | ● | S0 | Prove the authority pipeline (one total order, global `seq`, journal, per-seat redaction) driven from a test — no HTTP. |
+| [S2](phases/s2-codec.md) | Serialization boundary + drift alarm | ● | S1 | Reflection-driven outbound (`RedactedEvent`/`PlayerView`/`Rejection`) + strict inbound command registry + the sealed-subtype contract test. |
+| [S3](phases/s3-http-control-reads.md) | HTTP control + reads | | S1, S2 | `POST /commands` + `legal-commands`/`status`/`catalog`/`meta`/`health` over Javalin; minimal seat auth. Game drivable over the wire. |
+| [S4](phases/s4-observe-sse.md) | Observe channel: SSE + redaction + `seq` | | S1–S3 | `GET /events` SSE; per-subscriber redaction; two seats see correctly-divergent feeds. |
+| [S5](phases/s5-view-reconnect.md) | Bootstrap/reconnect | | S1–S4 | `GET /view` snapshot + `Last-Event-ID` resume, with `viewFor` re-bootstrap past the window. |
+| [S6](phases/s6-durability-provisioning.md) | Durability + provisioning | | S1–S5 | Durable journal seeded from `{players, ruleset, seed}` (re-foldable), `POST /admin/bootstrap`/`snapshot`, replay proof. |
 
-**Exit:** `./gradlew build` compiles an empty server against the composite-built engine, one
-trivial test is green, and the facade-ban test runs (and fails loudly when fed a deliberate
-illegal import).
-
-### S1 — `GameHost` + the single-writer pipeline (no HTTP)
-**Goal:** prove the authority pipeline end to end, driven from a test, before any transport exists.
-This is the server's equivalent of the engine's M2 — the single most important architectural
-validation.
-
-- `GameHost`: the one stateful object (§2.1), holding the immutable `Catalog`, an `EngineImpl`,
-  `AtomicReference<GameState> current`, the append-only in-memory journal
-  (`(seq, Command, events, rngAfter)`), and the subscriber registry (empty for now).
-- The **single-writer submit path** (§2.2/§2.3): one serialized executor; `submit(command)` reads
-  `current`, calls `reduce`, on `Refused` returns the `Rejection`, on `Reduced` assigns a
-  contiguous run of global `seq`s, appends to the journal, atomically publishes `next`, and returns
-  the caller's own redacted events. Reads (`viewFor`, `legalCommands`, status) go lock-free off the
-  `current` reference.
-- **Bootstrap** from `GameState.newGame(players, ruleset, seed)` (Hurdle 3/6): the walking-skeleton
-  test creates a real game and drives it through **Setup and one no-combat round** by feeding
-  `legalCommands` output back into `submit` (the accept/offer loop the engine's own property tests
-  use). Decide here how server tests reach a specific mid-game state (default: drive via commands).
-- **Key files:** `host/GameHost.java`, `host/Journal.java`, `bootstrap/Bootstrap.java`.
-
-**Exit:** a test drives `newGame` → Setup → a full no-combat round purely through `submit`; every
-accepted command was offered by `legalCommands` and vice-versa; state advances functionally and
-the flow stack lands back in a fresh `PlanningFrame`; a concurrency test hammering `submit` from
-many threads yields a single total `seq` order with no lost/duplicated events and no torn read.
-
-### S2 — The serialization boundary (codec) + the drift alarm
-**Goal:** the JSON ⇄ engine-type mapping, and the contract test that keeps it honest as the engine
-grows. This is the biggest net-new subsystem (Hurdle 1/2).
-
-- **Outbound (engine → JSON):** a reflection-driven serializer over record components / sealed
-  subtypes / enums / collections, following `CatalogExporter`'s conventions exactly (§4.1) — `kind`
-  discriminator on sealed variants, scalar-unwrap for single-component ids. Covers `RedactedEvent`,
-  `PlayerView`, `Rejection` (with its `RuleId`). All 54 event variants serialize by construction.
-- **Catalog:** `GET /api/catalog` returns `CatalogExporter.toJson(catalog)` verbatim — never
-  re-implemented.
-- **Inbound (JSON → `Command`):** the command-codec registry (§4.2), the one place enumerating all
-  26 variants. Strict: malformed/unknown shape → a decode error (surfaced as HTTP 400 in S3), never
-  a partial/guessed `Command`. Reconstruct typed ids per their **shape** (Hurdle 2): scalar-unwrap
-  for simple ids, structured objects for composite ids (`OrderId`, `ResourceCardId`,
-  `RouteEndpoint`, …).
-- **The contract test (the drift alarm):** reflect over `Command.getPermittedSubclasses()` and the
-  `Event`/`RedactedEvent` permitted subtypes; assert the codec handles every one. A new engine
-  variant the codec misses fails the build with a clear message (§4.3).
-- **Key files:** `codec/OutboundJson.java`, `codec/CommandCodec.java`, `codec/IdCodec.java`,
-  `codec/CodecContractTest` (test).
-
-**Exit:** every one of the 26 `Command` variants round-trips (`Command` → JSON → `Command` equals
-original); every `RedactedEvent`/`PlayerView`/`Rejection` serializes to stable, schema-valid JSON;
-each composite id round-trips through its own test; the contract test passes against the current
-surface and fails when a permitted subtype is removed from the codec.
-
-### S3 — HTTP control + reads (the game becomes drivable over the wire)
-**Goal:** a client can drive a whole game over HTTP: create → play Setup → play a no-combat round.
-
-- Framework: **Javalin** (embedded, first-class SSE/WS, fast startup — §3.1), wired to one
-  `GameHost`. The framework touches only `http/` and `stream/`.
-- **Control:** `POST /api/commands` — authenticate the seat token → `PlayerId`, assert
-  `command.player() == that PlayerId` (403 on mismatch, Hurdle 5), decode (400 on malformed),
-  `submit`, respond `200` + the caller's redacted events (with `seq`s), or `409`/`422` + the
-  `Rejection` JSON (carrying its `RuleId`) when the engine refuses.
-- **Reads:** `GET /api/legal-commands` (straight `Engine.legalCommands` passthrough — note the M4.5
-  caveat: one canonical payment per candidate, not the unbounded payment space), `GET /api/status`
-  (round/phase/turn derived from `flow.stack()`), `GET /api/catalog` (S2), `GET /api/health`,
-  `GET /api/meta` (game id, seats, ruleset, `apiVersion`).
-- **Minimal seat auth** (`auth/`): the bootstrap step mints one opaque seat token per `PlayerId`; a
-  token resolves to a `PlayerId` and *only* selects the viewpoint / authorizes acting as that
-  player (§6). Keep the check pluggable (Hurdle 5) so a manager can later supply signed tokens.
-- **Key files:** `http/CommandHandler.java`, `http/ReadHandlers.java`, `auth/Seats.java`,
-  `ServerMain.java`.
-
-**Exit:** a two-seat client, over HTTP only, creates a game and drives it from `newGame` through
-Setup and a full no-combat round; illegal commands return the governing `Rejection`+`RuleId`; a
-command whose `player()` isn't the seat's player is `403`; malformed JSON is `400`.
-
-### S4 — The observe channel: SSE + per-subscriber redaction + `seq`
-**Goal:** connected clients receive the same redacted event deltas in the one global `seq` order,
-each redacted for its own seat (§5).
-
-- `GET /api/events`: an SSE stream (`id: <seq>\n data: <redacted event JSON>`), one subscriber per
-  seat, registered with `GameHost`.
-- **Fan-out on commit:** the single writer, after publishing `next`, redacts each emitted event for
-  every subscriber's `PlayerId` (`EventRedactor.redact`) and enqueues `(seq, redactedEvent)` to that
-  subscriber's sink. Two seats legitimately diverge (Hurdle 10).
-- **The uniform-redaction guard** (Hurdle 10): a test asserting no server path serializes a raw
-  `Event`/`GameState`, reusing the engine's `EventRedactorTest` expectations (an opponent never
-  sees a hidden order's type in the feed).
-- **Key files:** `stream/SseChannel.java`, `stream/Subscriber.java`, plus the fan-out step in
-  `host/GameHost.java`.
-
-**Exit:** two SSE clients on different seats receive every committed event in `seq` order, each
-correctly redacted for its own viewpoint; the divergence is asserted (seat A sees its own order
-type, seat B sees only the public back).
-
-### S5 — Bootstrap/reconnect: `GET /api/view` + `Last-Event-ID` resume
-**Goal:** a client with no history bootstraps, and a dropped client resumes exactly (§5.4).
-
-- `GET /api/view`: the `PlayerView` snapshot for the seat, including the `seq` watermark to resume
-  the stream from.
-- **Resumption:** a reconnecting SSE client sends `Last-Event-ID`; the server replays
-  `(seq > lastSeen)` redacted events from a retained window (the journal + a bounded redacted-history
-  ring, or re-redacting from the journal's raw events). Past the window → tell the client to
-  re-bootstrap via `viewFor` and resume from its watermark.
-- **Key files:** `http/ViewHandler.java`, resumption logic in `stream/SseChannel.java`.
-
-**Exit:** a subscriber dropped mid-game and resumed via `Last-Event-ID` receives exactly the events
-it missed, in order, with none duplicated; a client resumed past the retention window is told to
-re-bootstrap and, after `GET /api/view`, resumes the live feed with no gap.
-
-### S6 — Durability + provisioning hardening
-**Goal:** graduate bootstrap and persistence from "good enough to demo" to the §7 hybrid, and give
-the future manager a clean provisioning seam.
-
-- `POST /admin/bootstrap`: provision from `{players, ruleset, seed}` → `GameState.newGame` (the
-  common case), or from an uploaded serialized state / journal to resume. Admin-only.
-- **Durable journal (Hurdle 9):** seed the journal from `{players, ruleset, seed}` (not a serialized
-  fixture) so the whole game — Setup shuffles included — re-folds from `newGame(...)` + the command
-  log; append each committed `(seq, Command)` to a file. `GameState` snapshots become a pure
-  fold-shortcut cache, never the source of truth.
-- `POST /admin/snapshot`: force a durable snapshot (ops convenience). `GET` raw-state dump, if
-  built, is a *separate* admin-only, access-controlled endpoint — never `/api/view`.
-- **Journal-replay test:** fold a recorded journal from `newGame` through `reduce` and assert it
-  reproduces `current` — the server-level analogue of the engine's golden replay tests, and the
-  proof durability actually works.
-- **Key files:** `bootstrap/AdminHandlers.java`, `host/DurableJournal.java`.
-
-**Exit:** the server provisions a fresh game via `newGame`, plays Setup + a round, and on restart
-rebuilds the identical `current` by folding the persisted journal; a forced snapshot round-trips;
-the replay test is green.
+**S0–S2 are the critical path** (the spine and the codec) and must be built in order — each proves a
+foundation the next leans on. S3–S5 are the endpoint surface and the observe/reconnect split; S6 is
+the durability/provisioning cap. Combat (engine M8) and later engine milestones are **not** server
+phases: they arrive as new `Command`/`Event` variants that S2's contract test flags and the codec
+absorbs, with no structural change (see [§6](#6-sequencing-rationale-at-a-glance)).
 
 ---
 
