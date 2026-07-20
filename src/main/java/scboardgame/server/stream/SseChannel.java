@@ -1,0 +1,289 @@
+package scboardgame.server.stream;
+
+import engine.event.Event;
+import engine.state.PlayerId;
+import engine.view.EventRedactor;
+import engine.view.RedactedEvent;
+import io.javalin.http.sse.SseClient;
+import io.javalin.router.JavalinDefaultRoutingApi;
+import java.util.List;
+import scboardgame.server.auth.Seats;
+import scboardgame.server.codec.OutboundJson;
+import scboardgame.server.host.GameHost;
+import scboardgame.server.host.Journal;
+import scboardgame.server.host.Subscriber;
+import scboardgame.server.http.BearerAuth;
+
+/**
+ * {@code GET /api/events} (architecture.md §5.3, §8) — the observe channel's SSE transport. Every
+ * connection resolves its seat token to a viewpoint, registers a {@link Subscriber} bound to that
+ * viewpoint with {@link GameHost}'s fan-out (S1), and streams whatever that subscriber's queue
+ * already holds: {@code GameHost} redacts per-viewer before the delivery ever reaches this class,
+ * so this class transports {@link engine.view.RedactedEvent}s only and never re-derives "what's
+ * public" itself.
+ *
+ * <h2>Wire shape</h2>
+ *
+ * Each delivery is one SSE message: {@code id: <seq>\ndata: <envelope>\n\n}, where {@code envelope}
+ * is {@link OutboundJson#eventEnvelope(long, engine.view.RedactedEvent)} rendered to compact JSON
+ * text (self-describing — carries its own {@code apiVersion}/{@code seq}/{@code event}, so a
+ * client can process a delivery without cross-referencing the SSE {@code id:} line, which exists
+ * primarily for {@code Last-Event-ID} resumption, S5). No custom SSE {@code event:} line is sent
+ * (Javalin defaults it to {@code message}) — the phase doesn't call for one, and the envelope
+ * already tags the payload's own kind.
+ *
+ * <h2>Auth timing (why a {@code before} filter, not an in-consumer check)</h2>
+ *
+ * Javalin's SSE handler ({@code SseHandler.handle}, verified against the 7.2.2 jar) writes status
+ * {@code 200} and the {@code text/event-stream} headers and flushes them <em>before</em> it ever
+ * invokes the {@code Consumer<SseClient>} passed to {@link JavalinDefaultRoutingApi#sse}. By the
+ * time {@link #handle(SseClient)} runs, a 401 can no longer be expressed as an HTTP status — so the
+ * seat token is resolved once in a {@code before} filter (still ahead of the handshake) purely to
+ * get a real {@code 401} on a bad/missing token, and resolved again inside {@link #handle} (cheap;
+ * guaranteed to succeed once the filter already passed) to obtain the {@link PlayerId} viewpoint
+ * this connection's {@link Subscriber} observes as.
+ *
+ * <h2>Backpressure (S4's critical rule — never silently skip a seq on a still-open feed)</h2>
+ *
+ * The drain loop blocks on {@link Subscriber#take()} and, after every item, checks {@link
+ * Subscriber#overflowed()}. {@code overflowed()} is sticky and — thanks to the queue's own
+ * happens-before guarantee — guaranteed visible on the very first {@code take()} that returns a
+ * delivery enqueued after the drop (see {@link Subscriber#take()}'s own note). So the loop can
+ * safely forward every delivery it sees until the flag flips, then stop <em>without ever
+ * forwarding the delivery that follows a gap</em>, and close the connection so the client
+ * reconnects and catches up (S5) rather than silently resuming past a hole in the {@code seq} run.
+ * None of this ever blocks {@code GameHost}'s single writer: {@link Subscriber#deliver} is
+ * non-blocking, and this whole method runs on Javalin's own per-connection async task, not the
+ * writer thread.
+ *
+ * <h2>S5 — resumption via {@code Last-Event-ID}</h2>
+ *
+ * A reconnecting client sends the last {@code id:} it saw as the {@code Last-Event-ID} request
+ * header (SSE clients do this automatically; a test can set it manually). Three cases:
+ *
+ * <ul>
+ *   <li><b>absent</b> — no history to resume; behaves exactly as before (live from now, no
+ *       replay, no filtering);
+ *   <li><b>present, within the retention window</b> — <b>subscribe-then-backfill</b> (Hazard B):
+ *       the {@link Subscriber} is registered <em>before</em> anything else happens, so every event
+ *       committed from that instant on is guaranteed to reach it; the watermark is then read
+ *       ({@link GameHost#watermark()}), the journal is replayed for {@code (lastSeen, watermark]}
+ *       re-redacted for this viewer ({@link #backfill}), and only then is the live queue drained,
+ *       skipping anything with {@code seq <= watermark} since it was just replayed. This ordering
+ *       — subscribe, *then* read the watermark, *then* replay, *then* drain live with a skip floor
+ *       — is what makes the boundary gap-free *and* duplicate-free: see this class's own {@link
+ *       #handle} for the full argument;
+ *   <li><b>present, past the window</b> — the client is too far behind for the configured
+ *       retention window to bridge. Rather than silently gap, the server sends a distinct SSE
+ *       {@value #BOOTSTRAP_REQUIRED_EVENT} control event (never a normal {@code message} delivery,
+ *       so it can't be mistaken for a redacted game event) carrying the current watermark, then
+ *       closes. The client re-bootstraps via {@code GET /api/view} and reconnects with that fresh
+ *       snapshot's own {@code seq} as its next {@code Last-Event-ID} — always safe, since the
+ *       journal is the durable, re-foldable truth (architecture.md §5.4): the window is a tuning
+ *       knob, never a correctness boundary.
+ * </ul>
+ */
+public final class SseChannel {
+
+    /** The observe endpoint's path (architecture.md §8). */
+    public static final String PATH = "/api/events";
+
+    /** Mirrors {@link Subscriber}'s own default queue capacity when none is given explicitly. */
+    public static final int DEFAULT_SUBSCRIBER_CAPACITY = 4096;
+
+    /**
+     * The default retention window (S5), in events: how many events a {@code Last-Event-ID}
+     * reconnect is willing to replay from the journal before giving up and signaling re-bootstrap.
+     * Generous by default — the journal never actually trims (S6 durability lands behind the same
+     * {@code Journal} interface without changing this), so this is purely a policy knob, not a
+     * reflection of what's actually retained; a test shrinks it to force the past-window path
+     * deterministically without needing to actually commit an enormous number of events.
+     */
+    public static final int DEFAULT_RETENTION_WINDOW = 10_000;
+
+    /**
+     * The SSE {@code event:} name for the S5 re-bootstrap control signal (see this class's own
+     * top-level note). Distinct from the default {@code message} event every normal delivery uses,
+     * so a client can dispatch on it without inspecting the payload shape first.
+     */
+    public static final String BOOTSTRAP_REQUIRED_EVENT = "bootstrap-required";
+
+    private static final String LAST_EVENT_ID_HEADER = "Last-Event-ID";
+
+    private final GameHost host;
+    private final Seats seats;
+    private final int subscriberCapacity;
+    private final String path;
+    private final int retentionWindow;
+
+    public SseChannel(GameHost host, Seats seats) {
+        this(host, seats, DEFAULT_SUBSCRIBER_CAPACITY);
+    }
+
+    /**
+     * @param subscriberCapacity the bounded queue size handed to each connection's {@link
+     *                           Subscriber}; smaller than the default only for tests that need to
+     *                           force the S4 overflow/drop-connection path deterministically and
+     *                           quickly rather than waiting on real socket backpressure.
+     */
+    public SseChannel(GameHost host, Seats seats, int subscriberCapacity) {
+        this(host, seats, subscriberCapacity, PATH);
+    }
+
+    /**
+     * As the 3-arg constructor, but also overriding the mount path — only so a test can register a
+     * second, differently-capacitied observe endpoint against the same {@link GameHost} (to prove
+     * one connection's overflow doesn't affect another's), without the production path ({@link
+     * #PATH}, what {@link #SseChannel(GameHost, Seats)}/{@link #SseChannel(GameHost, Seats, int)}
+     * always use) ever being anything but the fixed, documented one.
+     */
+    public SseChannel(GameHost host, Seats seats, int subscriberCapacity, String path) {
+        this(host, seats, subscriberCapacity, path, DEFAULT_RETENTION_WINDOW);
+    }
+
+    /**
+     * As the 4-arg constructor, but also overriding the S5 retention window — only so a test can
+     * shrink it to force the past-window/re-bootstrap path deterministically, without the
+     * production default ({@link #DEFAULT_RETENTION_WINDOW}, what every other constructor uses)
+     * ever being anything but the generous, documented one.
+     */
+    public SseChannel(GameHost host, Seats seats, int subscriberCapacity, String path, int retentionWindow) {
+        this.host = host;
+        this.seats = seats;
+        this.subscriberCapacity = subscriberCapacity;
+        this.path = path;
+        this.retentionWindow = retentionWindow;
+    }
+
+    /** Registers the {@code before} auth filter and the SSE route itself on {@code routes}. */
+    public void register(JavalinDefaultRoutingApi routes) {
+        routes.before(path, ctx -> BearerAuth.requireSeat(ctx, seats));
+        routes.sse(path, this::handle);
+    }
+
+    /**
+     * The connection lifecycle. {@link GameHost#subscribe} is always the very first thing this
+     * method does — the subscribe-then-backfill ordering Hazard B depends on. Everything after
+     * (parsing {@code Last-Event-ID}, reading the watermark, replaying the journal) only decides
+     * <em>what gets sent first</em>; the subscriber is already accumulating live deliveries in the
+     * background the whole time, exactly as S4 did with no history to resume.
+     */
+    private void handle(SseClient client) {
+        PlayerId seat = BearerAuth.requireSeat(client.ctx(), seats);
+        Subscriber subscriber = new Subscriber(seat, subscriberCapacity);
+        host.subscribe(subscriber);
+
+        Thread worker = Thread.currentThread();
+        client.onClose(() -> {
+            host.unsubscribe(subscriber);
+            // A client-initiated disconnect must wake a `take()` blocked forever waiting for the
+            // next event that may never come.
+            worker.interrupt();
+        });
+
+        try {
+            Long lastSeen = parseLastEventId(client.ctx().header(LAST_EVENT_ID_HEADER));
+            if (lastSeen == null) {
+                // S4 behavior, unchanged: no history to resume, so no watermark comparison is
+                // needed at all — just drain whatever the subscriber accumulates from now on.
+                drainLive(client, subscriber, Long.MIN_VALUE);
+                return;
+            }
+
+            // Read strictly after `subscribe` (Hazard B): every event with seq > watermark is now
+            // guaranteed to still reach `subscriber`'s queue, because no fan-out for such an event
+            // could possibly have started before this subscriber was registered — its seq wasn't
+            // even assigned yet at that point (seqs are assigned strictly increasing, on the one
+            // writer thread, before `current` is ever published).
+            long watermark = host.watermark();
+            long missed = watermark - lastSeen;
+            if (missed > retentionWindow) {
+                client.sendEvent(BOOTSTRAP_REQUIRED_EVENT, OutboundJson.bootstrapRequiredEnvelope(watermark).toString());
+                return;
+            }
+
+            backfill(client, seat, lastSeen, watermark);
+            // Skip anything <= watermark: it was just replayed above, and — thanks to the race
+            // window right at this exact boundary — may *also* still be sitting in the live
+            // queue (subscribed before the commit's fan-out ran, but the commit itself landed
+            // before we captured `watermark`). Skipping avoids delivering it twice; nothing with
+            // seq > watermark is ever skipped, so nothing is ever dropped either.
+            drainLive(client, subscriber, watermark);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            host.unsubscribe(subscriber);
+            client.close();
+        }
+    }
+
+    /**
+     * Replays every journal event with {@code seq} in {@code (lastSeen, watermark]}, re-redacted
+     * for {@code seat} from the raw {@link Event} (never a cached per-viewer copy — the journal is
+     * the one durable truth this re-derives from every time, architecture.md §5.4/§7).
+     *
+     * <p>Deliberately scans the journal from its very start ({@link Journal#entriesFrom(long) 0})
+     * rather than {@code entriesFrom(lastSeen + 1)}: {@link Journal#entriesFrom} filters whole
+     * <em>entries</em> by {@code firstSeq}, but one multi-event batch can straddle a client's
+     * {@code lastSeen} — the SSE drain loop forwards one event per message, so a connection can
+     * legitimately drop after delivering only the first few events of a batch. Filtering entries
+     * by {@code firstSeq >= lastSeen + 1} would silently skip such a straddling batch's later
+     * events (a real gap), so this filters per-<em>event</em> {@code seq} instead, over every
+     * entry. The in-memory journal never trims, so this is a bounded, cheap scan for a first
+     * draft; a seq-indexed lookup would be the natural optimization if S6's durable journal ever
+     * makes this scan expensive.
+     */
+    private void backfill(SseClient client, PlayerId seat, long lastSeen, long watermark) {
+        for (Journal.Entry entry : host.journal().entriesFrom(0)) {
+            List<Event> events = entry.events();
+            for (int i = 0; i < events.size(); i++) {
+                long seq = entry.firstSeq() + i;
+                if (seq <= lastSeen) {
+                    continue;
+                }
+                if (seq > watermark) {
+                    // Entries commit in strictly increasing seq order, so nothing later in the
+                    // journal can matter for this reconnect's backfill either.
+                    return;
+                }
+                RedactedEvent redacted = EventRedactor.redact(events.get(i), seat);
+                String data = OutboundJson.eventEnvelope(seq, redacted).toString();
+                client.sendData(data, String.valueOf(seq));
+            }
+        }
+    }
+
+    /**
+     * The steady-state drain loop (S4), now with an optional {@code skipUpTo} floor: any delivery
+     * with {@code seq <= skipUpTo} is silently dropped from the *live* forward (S5's boundary
+     * de-dup) rather than ever reaching the socket twice. {@code Long.MIN_VALUE} disables the
+     * floor entirely — the plain S4 behavior for a fresh connection with nothing to resume.
+     */
+    private void drainLive(SseClient client, Subscriber subscriber, long skipUpTo) throws InterruptedException {
+        while (!client.terminated()) {
+            Subscriber.Delivery delivery = subscriber.take();
+            if (subscriber.overflowed()) {
+                // The S4 backpressure rule: stop here, forwarding nothing enqueued after the
+                // drop, and force a reconnect rather than serve a stream with a silent gap.
+                break;
+            }
+            if (delivery.seq() <= skipUpTo) {
+                continue;
+            }
+            String data = OutboundJson.eventEnvelope(delivery.seq(), delivery.event()).toString();
+            client.sendData(data, String.valueOf(delivery.seq()));
+        }
+    }
+
+    /** {@code null} if absent/blank/unparseable — treated the same as "no history to resume". */
+    private static Long parseLastEventId(String header) {
+        if (header == null || header.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(header.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+}

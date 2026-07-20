@@ -272,10 +272,17 @@ message — no silent gap where a new command is un-decodable or a new event is 
 ### 4.4 Wire schema, versioned
 
 - Every payload carries a schema/version tag (reuse `CATALOG_SCHEMA_VERSION` for the catalog;
-  define a small `apiVersion` for the command/event envelope).
-- Sealed variants serialize as `{"kind"/"type": "<SimpleName>", ...fields}`.
-- Composite/opaque ids serialize per the engine's own catalog convention (`CardId(47)` → `47`)
-  for consistency between the catalog dump and the live event/command feed.
+  a small `apiVersion` — `1` as of S2 — for the command/event envelope).
+- Sealed variants serialize as `{"@type"/"@kind": "<SimpleName>", ...fields}` — inbound commands use
+  `@type`, every other sealed union uses `@kind`. **The keys are `@`-prefixed** (updated at S2 from the
+  original bare `"type"`/`"kind"`): real engine components are named `type` (`Command.PlaceOrder`) and
+  `kind` (`RedactedEvent.GameEnded`, `Frame.GameOverFrame`), so a bare discriminator key collides with
+  a field and is silently dropped/misread. `@` is not a legal Java identifier, so it can never collide.
+- Composite/opaque ids serialize per the engine's own catalog convention (`CardId(47)` → `47` for a
+  single-component non-sealed id; composite ids like `OrderId`/`UnitId`/`RouteEndpoint` as objects; the
+  sealed `ResourceCardId` as an object tagged with `@kind`) for consistency between the catalog dump and
+  the live event/command feed. `Map`s with composite-id keys serialize as an array of `{key,value}`
+  entries (a composite id can't be a JSON object key).
 
 ---
 

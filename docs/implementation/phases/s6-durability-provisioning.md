@@ -79,3 +79,47 @@ needed, is a *separate* admin-only, access-controlled endpoint — never `/api/v
 - This deliberately mirrors what the engine will do internally at M11; the two can converge later, but
   the server owning durability externally is correct for the first version (the engine's `persistence`
   package is still an empty placeholder).
+
+---
+
+## As implemented (S6 — done)
+
+Shipped in commit "S6: durability + provisioning — durable journal, admin bootstrap/snapshot".
+`./gradlew build` green; **76 tests** (11 new), durability + concurrency stable across 5 reruns.
+
+- **`host/DurableJournal`** (implements `Journal`): append-only **JSONL** file. Line 1 is the header
+  `{"apiVersion":1,"players":[…],"ruleset":{…},"seed":…}` — the re-foldable `{players, ruleset, seed}`
+  seed, never a serialized fixture. Each later line is `{"firstSeq":N,"eventCount":M,"command":{…via
+  CommandCodec…}}`. **Events are never stored** — re-derived by replaying the command through
+  `Engine.reduce` on load (`eventCount` lets a snapshot shortcut find entry boundaries without running
+  `reduce`). `append` `fsync`s (`FileDescriptor.sync()`) before returning. Keeps the entries in memory
+  too, so S5's `entriesFrom` backfill still works.
+- **`DurableJournal.load(Path, [Optional<GameSnapshot>], Engine) → Loaded(state, journal, nextSeq)`**
+  folds `newGame(seed)` + every recorded command via `engine.reduce` **directly — never
+  `GameHost.submit`**, so replay never re-enters the writer or re-appends (Hazard A). The optional
+  snapshot is a pure fold-shortcut: used only when its watermark aligns with a real entry boundary;
+  otherwise (absent/unreadable/misaligned) it silently falls back to a full fold. "A snapshot can only
+  ever save work, never change the answer, and never fails the load" — journal-as-truth (Hazard B),
+  proven by a deliberately-stale-snapshot test.
+- **`host/GameSnapshot`** — `record(long watermark, GameState state) implements Serializable`, written
+  via `ObjectOutputStream` + fsync, read via `Optional` (any read failure = cache miss, never a hard
+  error).
+- **`GameHost` seq-resume (Hazard A):** the constructor derives its starting `nextSeq`/watermark from
+  the journal it's given (`lastEntry.firstSeq + events.size() - 1`, or 0/1 if empty) instead of
+  hardcoding. Empty journal ⇒ behaviorally identical to before, so S1/S5 tests are unchanged and green.
+- **Admin provisioning:** `bootstrap/AdminHandlers`, gated by a distinct **`X-Admin-Token`** header
+  (constant-time compare; 401 on mismatch). `POST /admin/bootstrap` (body `{players, ruleset, seed}`,
+  optional `journalFile` to persist, or `resumeJournalFile`/`resumeSnapshotFile` to fold an existing
+  game) → `{"apiVersion":1,"gameId":…,"players":[…],"seats":[{"player":…,"token":…}]}` — the manager
+  seam that hands a fresh game its seats. `POST /admin/snapshot` (body `{"file":…}`) →
+  `{"apiVersion":1,"watermark":…,"file":…}`.
+- **`host/GameHostRegistry`** (`AtomicReference<Session>`): `/admin/bootstrap` hot-replaces the live
+  game with no restart; `CommandHandler`/`ReadHandlers` resolve it per request. `ServerMain` still
+  pre-provisions eagerly at startup (zero regression); `Running` keeps its old accessor surface, plus
+  `adminToken()`.
+- **`codec/RulesetCodec`** — hand-written, because the generic `IdCodec`/Jackson decoder can't rebuild
+  `Ruleset`'s `PSet<Variant>` from a plain set; used by both the journal header and bootstrap parsing.
+- **Documented scope limit:** `ViewHandler`/`SseChannel` are **not** registry-aware yet, so after a
+  `/admin/bootstrap` hot-replace, `GET /api/view` and SSE keep observing the game that was live at
+  startup until the process restarts. Fine for the one-game-per-process model (normal flow provisions
+  once at startup); flagged in `GameHostRegistry`'s javadoc as an isolated follow-up.

@@ -4,14 +4,24 @@ A thin, stateful HTTP/streaming server that wraps **one** instance of the
 [`rulesEngine`](../rulesEngine) and exposes modern web endpoints to **control** (submit
 commands) and **observe** (stream redacted events, fetch snapshots) that single game.
 
-> **Status: design + build plan, no server code yet.** This folder holds the architecture plan
-> ([`docs/architecture.md`](docs/architecture.md)) and the staged build order
-> ([`docs/implementation/plan.md`](docs/implementation/plan.md)), not an implementation. The rules
-> engine it wraps is itself in active development — **M0–M7 are done and M8.1 (combat data) has
-> partially landed** (of M0–M13), so the whole no-combat game already runs end to end and games
-> can be created from scratch. This plan targets the *stable* parts of the engine's public
-> contract and is explicit about what will still move (chiefly the combat command/event surface,
-> engine M8+).
+> **Status: first version implemented (phases S0–S6 complete).** The full server is built and
+> tested against the engine — a client can drive a whole game (create → Setup → a full no-combat
+> round) over HTTP, observe a per-seat-redacted SSE event feed, reconnect via `Last-Event-ID`, and
+> the game is durably journalled and restart-recoverable. `./gradlew build` is green (76 tests).
+> The architecture plan ([`docs/architecture.md`](docs/architecture.md)) and the staged build order
+> ([`docs/implementation/plan.md`](docs/implementation/plan.md)) describe the design; each phase doc
+> under [`docs/implementation/phases/`](docs/implementation/phases/) carries an **"As implemented"**
+> note recording what actually shipped (and every correction found against the real engine). The
+> rules engine it wraps is itself in active development — **M0–M7 are done and M8.1 (combat data)
+> has partially landed** (of M0–M13), so the whole no-combat game runs end to end; real combat
+> (engine M8) arrives at the server as new codec entries the S2 contract test will flag, with no
+> structural change.
+>
+> **Build/run:** requires a Java 24 JDK. `./gradlew build` compiles + tests. The entry point is
+> `scboardgame.server.ServerMain` (`main` starts Javalin and prints each seat's bearer token on
+> startup; a Gradle `application`/`run` task is a trivial follow-up). Engine linkage is a Gradle
+> composite build that locates `../rulesEngine` by walking up ancestor directories (works from a
+> sibling checkout or a nested worktree).
 
 ## Scope
 

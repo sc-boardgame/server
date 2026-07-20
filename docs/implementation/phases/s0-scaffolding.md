@@ -45,7 +45,9 @@ None at runtime yet. The build must resolve the engine artifact and the server m
    - `engine.reduce..` (and `engine.reduce.decider..`, `engine.reduce.applier..`)
    - any engine package that isn't one of the allowed public surfaces:
      `engine` (facade: `Engine`, `EngineImpl`, `ReduceResult`), `engine.command`, `engine.event`,
-     `engine.view`, `engine.state`, `engine.catalog`, `engine.rng` (for `Rng`), `engine.rules`
+     `engine.view`, `engine.state` (this is where `Rng` actually lives — the record is
+     `engine.state.Rng`), `engine.catalog`, `engine.rng` (the `Prng` stepping utility; public
+     main-source but arguably an impl detail — allow-listed for now, unused so far), `engine.rules`
      (for `RuleId`), `engine.query` (for id/enum types like `GridCoordinate` the codec needs).
    - Frame it as an allow-list (`onlyDependOnClassesThat().resideInAnyPackage(<allowed>...)`), not a
      deny-list, so a new engine internal package is banned by default.
@@ -77,3 +79,29 @@ None at runtime yet. The build must resolve the engine artifact and the server m
 - **Catalog access is not a blocker** (verified): `CatalogFixtures.m1Stub()` is public main-source
   and carries real base-game data. Its misleading name is worth a one-line request to the engine
   team later (a `Catalog.baseGame()` alias), but nothing here waits on it.
+
+---
+
+## As implemented (S0 — done)
+
+Shipped in commit "S0: server scaffolding, engine composite-build linkage, facade ban". Green:
+`./gradlew build` → `BUILD SUCCESSFUL`, `ArchitectureTest` + `EngineLinkageSmokeTest` pass.
+
+- **Root package:** `scboardgame.server`, sub-packages `host`/`http`/`codec`/`stream`/`auth`/
+  `bootstrap` (each with a `package-info.java`), plus `ServerMain` (banner stub).
+- **Engine linkage — the load-bearing detail.** The engine declares **no `group`/`version`** (its
+  `settings.gradle.kts` sets only `rootProject.name`), so it can't be referenced by real Maven
+  coordinates. Resolved with a composite build using **explicit dependency substitution**:
+  `settings.gradle.kts` finds the engine by walking up ancestor directories for a sibling
+  `rulesEngine/` (so it works from a plain sibling checkout *and* from a nested git worktree, where
+  a literal `../rulesEngine` fails), then
+  `includeBuild(engineDir) { dependencySubstitution { substitute(module("sc-boardgame:engine")).using(project(":")) } }`.
+  `build.gradle.kts` depends on the fabricated coordinate `implementation("sc-boardgame:engine")`.
+  Published-jar fallback documented in `settings.gradle.kts`.
+- **Facade ban:** ArchUnit **allow-list** (not deny-list) of the engine public packages above;
+  `engine.reduce..`/`engine.effect..` banned by omission. Proven to bite (an
+  `import engine.reduce.decider.Decider` throwaway failed the test, then was removed).
+- **Deps chosen:** Jackson `2.22.1`, **Javalin `7.2.2`** (Javalin has moved to a 7.x major since the
+  plan was written — noted for S3), JUnit `5.11.3` (matched to engine), ArchUnit `1.4.2`.
+- **Doc correction applied:** `Rng` lives in `engine.state`, not `engine.rng` (fixed in Task 3's
+  allow-list above); `engine.rng` holds the `Prng` utility.
