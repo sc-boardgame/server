@@ -47,6 +47,7 @@ walking up ancestor directories (works from a sibling checkout or a nested workt
 
 ## Documents
 
+- [`docs/api-reference.md`](docs/api-reference.md) — the network API reference for building a UI: every HTTP endpoint, the SSE event stream and its `Last-Event-ID` reconnect, the JSON encoding of engine types, and auth.
 - [`docs/quickstart.md`](docs/quickstart.md) — get a server running and drive a game against it.
 - [`docs/design/`](docs/design/README.md) — the as-built design reference, chapter by chapter
   (concurrency, serialization, HTTP API, observe/reconnect, persistence, auth, engine coupling,
