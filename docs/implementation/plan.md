@@ -267,7 +267,7 @@ blocking. Confirm the ones marked ★ with the user, as they shape the build.
 
 ## 8. Implementation status
 
-**All of S0–S6 are implemented and green** (`./gradlew build`, 76 tests). Each phase doc under
+**All of S0–S6 are implemented and green** (`./gradlew build`, 78 tests). Each phase doc under
 [`phases/`](phases/) carries an **"As implemented"** note recording what shipped and every
 correction found against the real engine. Summary of what landed:
 
@@ -275,17 +275,21 @@ correction found against the real engine. Summary of what landed:
 |-------|:---:|---------|
 | [S0](phases/s0-scaffolding.md) | ✅ | Java 24 composite build (engine located by upward search + `dependencySubstitution`), package skeleton, ArchUnit facade ban. |
 | [S1](phases/s1-gamehost-pipeline.md) | ✅ | `GameHost` single-writer pipeline: one total order, global `seq`, journal, lock-free reads, per-seat fan-out redaction. |
-| [S2](phases/s2-codec.md) | ✅ | Reflection-driven outbound (54 events / 52 rejections / `PlayerView`), strict 26-command inbound registry, sealed-subtype drift alarm. `@type`/`@kind` discriminators. |
+| [S2](phases/s2-codec.md) | ✅ | Reflection-driven outbound (70 events / 80 rejections / `PlayerView`), strict 40-command inbound registry, sealed-subtype drift alarm. `@type`/`@kind` discriminators. (Counts as of engine M8 complete; were 54/52/26 at S2.) |
 | [S3](phases/s3-http-control-reads.md) | ✅ | Javalin `POST /api/commands` + `legal-commands`/`status`/`catalog`/`meta`/`health`, bearer seat auth (401/400/403/422). |
 | [S4](phases/s4-observe-sse.md) | ✅ | `GET /api/events` SSE, per-subscriber redaction, two seats divergent, slow-consumer drop (no silent gap). |
 | [S5](phases/s5-view-reconnect.md) | ✅ | `GET /api/view` + atomic `(view, watermark)`, `Last-Event-ID` subscribe-then-backfill resume, retention window + re-bootstrap signal. |
 | [S6](phases/s6-durability-provisioning.md) | ✅ | Durable JSONL journal seeded from `{players,ruleset,seed}` (events re-folded), snapshot-as-cache, `POST /admin/bootstrap`/`snapshot`, restart recovery. |
 
-**Open follow-ups (small, isolated):** real combat arrives as new S2 codec entries the contract
-test will flag (engine M8, no structural change); the spectator viewpoint still needs the engine
+**Engine M8 combat — landed and absorbed.** During construction the engine completed M8 (real
+combat); the S2 drift alarm flagged the 14 new battle commands and the codec registry absorbed them
+with no structural change (no new id shapes; one new enum, serialized generically). This is the
+architecture working as designed — later engine milestones (Brood War, variants) arrive the same way.
+
+**Open follow-ups (small, isolated):** the spectator viewpoint still needs the engine
 public-redaction addition (§6.1); `ViewHandler`/`SseChannel` are not yet `GameHostRegistry`-aware, so
-they observe the startup game after an `/admin/bootstrap` hot-replace (see the S6 note); and a Gradle
-`application`/`run` task is a convenience yet to add.
+they observe the startup game after an `/admin/bootstrap` hot-replace (see the S6 note). (A Gradle
+`application`/`run` task was added alongside the quickstart docs.)
 
 The engine surface counts and signatures in §2 were **verified against the sources during
 implementation** — several table entries were corrected in the phase docs' "As implemented" notes

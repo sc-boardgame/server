@@ -7,15 +7,17 @@ commands) and **observe** (stream redacted events, fetch snapshots) that single 
 > **Status: first version implemented (phases S0–S6 complete).** The full server is built and
 > tested against the engine — a client can drive a whole game (create → Setup → a full no-combat
 > round) over HTTP, observe a per-seat-redacted SSE event feed, reconnect via `Last-Event-ID`, and
-> the game is durably journalled and restart-recoverable. `./gradlew build` is green (76 tests).
+> the game is durably journalled and restart-recoverable. `./gradlew build` is green (78 tests).
 > The architecture plan ([`docs/architecture.md`](docs/architecture.md)) and the staged build order
 > ([`docs/implementation/plan.md`](docs/implementation/plan.md)) describe the design; each phase doc
 > under [`docs/implementation/phases/`](docs/implementation/phases/) carries an **"As implemented"**
-> note recording what actually shipped (and every correction found against the real engine). The
-> rules engine it wraps is itself in active development — **M0–M7 are done and M8.1 (combat data)
-> has partially landed** (of M0–M13), so the whole no-combat game runs end to end; real combat
-> (engine M8) arrives at the server as new codec entries the S2 contract test will flag, with no
-> structural change.
+> note recording what actually shipped (and every correction found against the real engine). New here:
+> a [quickstart](docs/quickstart.md), a structured [design reference](docs/design/README.md), and an
+> AI-agent onboarding guide ([`summarization.md`](summarization.md)). The rules engine it wraps is in
+> active development — **M0–M8 are done (combat completed during the server's construction)** of
+> M0–M13. When M8 combat landed, the server absorbed it exactly as designed: the S2 drift alarm
+> flagged the new battle commands/events and a 14-line codec registry extension covered them, no
+> structural change. Later engine milestones arrive the same way.
 >
 > **Build/run:** requires a Java 24 JDK. `./gradlew build` compiles + tests. The entry point is
 > `scboardgame.server.ServerMain` (`main` starts Javalin and prints each seat's bearer token on
