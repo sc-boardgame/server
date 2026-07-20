@@ -36,7 +36,12 @@ import java.util.Set;
  *
  * <p>{@link #REGISTRY} is hand-maintained on purpose: adding an engine {@code Command} means adding
  * one line here, and {@code CodecContractTest} fails the build (naming the uncovered variant) if a
- * new permitted subtype is ever missing — the drift alarm.
+ * new permitted subtype is ever missing — the drift alarm. This is exactly what caught engine M8
+ * (combat): {@code Command.getPermittedSubclasses()} grew from 26 to 40, all fourteen new variants
+ * (skirmish arrangement/support/card-placement/resolution/retreat) added here under the
+ * "Combat" heading (the M8 battle rule family) — none of them needed a new id shape, only the pre-existing
+ * {@code PlayerId}/{@code OrderId}/{@code UnitId}/{@code CardId}/{@code RouteId} plus the new
+ * {@code CombatCardSlot} enum, which {@link IdCodec} already handles generically.
  */
 public final class CommandCodec {
 
@@ -87,6 +92,21 @@ public final class CommandCodec {
         register(registry, Command.PlayEventCard.class);
         register(registry, Command.DeclineEventCards.class);
         register(registry, Command.DiscardCombatCards.class);
+        // Combat (BATTLE-*/M8).
+        register(registry, Command.PairSkirmish.class);
+        register(registry, Command.UnpairSkirmish.class);
+        register(registry, Command.ConfirmArrangement.class);
+        register(registry, Command.AssignSupport.class);
+        register(registry, Command.UnassignSupport.class);
+        register(registry, Command.ConfirmSupport.class);
+        register(registry, Command.PlaceStandardCard.class);
+        register(registry, Command.PlaceReinforcementCard.class);
+        register(registry, Command.PlaceCombatCardFromDeck.class);
+        register(registry, Command.UnplaceCombatCard.class);
+        register(registry, Command.ConfirmCardPlacement.class);
+        register(registry, Command.ResolveSkirmish.class);
+        register(registry, Command.ChooseSkirmishTarget.class);
+        register(registry, Command.Retreat.class);
         return Collections.unmodifiableMap(registry);
     }
 

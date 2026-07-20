@@ -154,7 +154,11 @@ Shipped in commit "S2: serialization boundary (codec) + sealed-subtype drift ala
 roots + Jackson + java + pcollections).
 
 - **Verified permitted-subtype counts** (measured via `getPermittedSubclasses()`, asserted by
-  `CodecContractTest`): `Command` = **26**, `RedactedEvent` = **54**, `Rejection` = **52**.
+  `CodecContractTest`): `Command` = **26**, `RedactedEvent` = **54**, `Rejection` = **52** *at the time
+  S2 shipped*. **Update:** engine **M8 combat** later completed and grew these to **40 / 70 / 80**; the
+  drift alarm flagged the 14 new battle commands and the registry absorbed them with no structural
+  change (no new id shapes; one new `CombatCardSlot` enum, serialized generically). See
+  [`../../design/08-engine-coupling-and-drift.md`](../../design/08-engine-coupling-and-drift.md).
 - **Classes** (all `scboardgame.server.codec`):
   - `IdCodec` — `encode(Object) → JsonNode`, `decode(Type, JsonNode) → Object` (the strict generic
     JSON→value reconstructor every inbound field flows through). Single-component non-sealed id →

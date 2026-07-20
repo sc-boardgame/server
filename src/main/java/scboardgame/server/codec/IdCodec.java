@@ -28,7 +28,7 @@ import java.util.Set;
  * reconstructor here is <b>fully generic</b>: it drives off {@link Class#getRecordComponents()} and
  * {@link Class#getPermittedSubclasses()}, so the very same code reconstructs an id, a nested
  * payload record ({@code Attachment}, the sealed {@code Upgrade}), a {@code List}/{@code Set}/{@code
- * Map} field, or an {@code Optional} — which is why {@link CommandCodec} can enumerate the 26
+ * Map} field, or an {@code Optional} — which is why {@link CommandCodec} can enumerate the 40
  * command variants once and then reconstruct every field through this one method. It is strict:
  * any malformed input throws {@link DecodeError}, never a partial value.
  *

@@ -1,0 +1,81 @@
+# 1. Overview & scope
+
+## What this server is
+
+A thin, stateful HTTP/streaming server that wraps **exactly one** instance of the
+[`rulesEngine`](../../../rulesEngine) and exposes web endpoints to **control** it (submit commands)
+and **observe** it (stream per-player redacted events, fetch snapshots). The process's identity *is*
+the game's identity: one OS process hosts one game, start to finish.
+
+The engine is a pure, deterministic function library — `reduce(state, command)`,
+`viewFor(state, player)`, `legalCommands(state, player)` — with no networking, persistence, session,
+or identity concept. This server is the wrapper the engine was designed to be embedded in: it owns
+the authoritative `GameState`, threads it through `reduce`, serializes the typed values to JSON,
+streams redacted deltas, and persists a re-foldable journal.
+
+## In scope
+
+- Own the authoritative `GameState` for one game and apply commands in a single total order.
+- Accept player commands over HTTP, hand them to the engine, and return the resulting redacted
+  events (or a typed rejection).
+- Stream per-player **redacted** event deltas (the observe channel) with resumable ordering.
+- Serve bootstrap/reconnect snapshots (`PlayerView`) and the static catalog.
+- Durably journal the game so it survives a restart, and provision a fresh game on demand.
+
+## Explicitly out of scope (a future "manager" layer owns these)
+
+- Spinning up / tearing down *multiple* games. This server *is* one game.
+- Matchmaking, lobby, game-creation UX, account systems.
+- Routing / connection fan-out across many games, load balancing, discovery.
+
+The intended topology is the **dedicated-game-server pattern**: a future manager process spawns one
+of these per match, hands it its parameters (`{players, ruleset, seed}`) and mints its seats, and
+routes players to its address. When the game ends, the process is reaped. This document designs the
+unit the manager orchestrates, and nothing more.
+
+## The engine boundary — what we get, what we build
+
+The engine gives us five guarantees the server leans on:
+
+- **`reduce` is pure and deterministic.** All randomness flows through a seeded `Rng` carried *in*
+  `GameState`. The same `{players, ruleset, seed}` + command log always re-folds to the same state.
+- **`GameState` is immutable and `Serializable`**, built on structure-sharing persistent collections
+  (PCollections). Snapshots are cheap; consecutive states share structure.
+- **Events are the observe channel.** Every `reduce` emits typed `Event` deltas expressive enough to
+  drive a client UI. The steady-state feed is *redacted* events.
+- **Redaction is centralized and per-player** (`EventRedactor.redact`, `viewFor`) — one "who can see
+  what" mechanism, so the event feed and the snapshot can't drift apart.
+- **Validation is `legalCommands`.** A command is legal iff the engine offers it; otherwise `reduce`
+  returns a typed `Rejection` citing the governing `RuleId`.
+
+The engine deliberately does **not** provide four things — and they are precisely this server's job:
+
+1. **State ownership / lifetime.** Something must hold the current `GameState`, feed it into `reduce`,
+   and keep the result. That is `GameHost` (ch. 2).
+2. **A wire format** for `Command`/`Event`/`RedactedEvent`/`PlayerView`/`Rejection`. Only the *catalog*
+   has a JSON exporter. Defining the JSON boundary is the server's largest net-new subsystem (ch. 3).
+3. **Networking, sessions, identity, auth.** `PlayerId` is just a leader name; there is no notion of a
+   connection, a seat, or a token. The server adds the thinnest layer (ch. 7).
+4. **Wire-level provisioning.** Game *creation* exists in-JVM (`GameState.newGame`), but turning an
+   HTTP request into a `newGame` call, minting seats, and exposing Setup over the wire is the
+   server's (ch. 6, 7).
+
+Everything in this folder is the server filling exactly those four gaps — and nothing more.
+
+## The relay principle
+
+The server **relays, never re-derives.** It never recomputes game logic from state diffs, never
+re-implements legality, and never re-implements "what is public." It forwards redacted events, passes
+`legalCommands` straight through, and calls `EventRedactor`/`viewFor` for redaction. New game facts
+(combat, Brood War, later engine milestones) show up as new events/commands automatically; the
+server's job is to *transport* them, not understand them. This is what lets the engine keep churning
+through its milestones without breaking the server — see [ch. 8](08-engine-coupling-and-drift.md).
+
+## Combat (engine state today)
+
+Engine **M8 (combat) is complete** — real battles (skirmish pairing, support assignment, combat-card
+placement, retreat, resolution) landed during the server's construction. The server models none of the
+combat rules itself — it relays whatever the engine emits — so absorbing M8 was exactly the codec
+extension the design predicted: the drift alarm flagged the new battle commands/events, and the one
+command registry grew by 14 entries with no structural change (ch. 3, 8). Later engine milestones
+(Brood War, variants) arrive the same way.

@@ -86,6 +86,7 @@ needed, is a *separate* admin-only, access-controlled endpoint — never `/api/v
 
 Shipped in commit "S6: durability + provisioning — durable journal, admin bootstrap/snapshot".
 `./gradlew build` green; **76 tests** (11 new), durability + concurrency stable across 5 reruns.
+(Now **78** after engine M8 combat landed and the codec was extended — see the S2 note.)
 
 - **`host/DurableJournal`** (implements `Journal`): append-only **JSONL** file. Line 1 is the header
   `{"apiVersion":1,"players":[…],"ruleset":{…},"seed":…}` — the re-foldable `{players, ruleset, seed}`

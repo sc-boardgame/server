@@ -14,6 +14,7 @@ import engine.catalog.UnitDefId;
 import engine.command.Command;
 import engine.state.BaseId;
 import engine.state.CardId;
+import engine.state.CombatCardSlot;
 import engine.state.EventCardId;
 import engine.state.ModuleType;
 import engine.state.OrderId;
@@ -101,6 +102,58 @@ class CommandCodecRoundTripTest {
         assertRoundTrips(new Command.PlayEventCard(PLAYER, new EventCardId(9)));
         assertRoundTrips(new Command.DeclineEventCards(PLAYER));
         assertRoundTrips(new Command.DiscardCombatCards(PLAYER, Set.of(new CardId(7), new CardId(8))));
+        // Combat (BATTLE-*/M8).
+        assertRoundTrips(new Command.PairSkirmish(PLAYER, ORDER, new UnitId(UNIT_DEF, 3), new UnitId(UNIT_DEF, 4)));
+        assertRoundTrips(new Command.UnpairSkirmish(PLAYER, ORDER, 0));
+        assertRoundTrips(new Command.ConfirmArrangement(PLAYER, ORDER));
+        assertRoundTrips(new Command.AssignSupport(PLAYER, ORDER, new UnitId(UNIT_DEF, 5), 1));
+        assertRoundTrips(new Command.UnassignSupport(PLAYER, ORDER, new UnitId(UNIT_DEF, 5)));
+        assertRoundTrips(new Command.ConfirmSupport(PLAYER, ORDER));
+        assertRoundTrips(new Command.PlaceStandardCard(PLAYER, ORDER, 0, new CardId(11)));
+        assertRoundTrips(new Command.PlaceReinforcementCard(PLAYER, ORDER, 0, new CardId(12)));
+        assertRoundTrips(new Command.PlaceCombatCardFromDeck(PLAYER, ORDER, 0));
+        assertRoundTrips(new Command.UnplaceCombatCard(PLAYER, ORDER, 0, CombatCardSlot.STANDARD));
+        assertRoundTrips(new Command.UnplaceCombatCard(PLAYER, ORDER, 0, CombatCardSlot.REINFORCEMENT));
+        assertRoundTrips(new Command.ConfirmCardPlacement(PLAYER, ORDER));
+        assertRoundTrips(new Command.ResolveSkirmish(PLAYER, ORDER, 0));
+        assertRoundTrips(new Command.ChooseSkirmishTarget(PLAYER, ORDER, 0, new UnitId(UNIT_DEF, 6)));
+        assertRoundTrips(new Command.Retreat(
+                PLAYER, ORDER, List.of(new UnitId(UNIT_DEF, 3), new UnitId(UNIT_DEF, 4)), Optional.of(ROUTE), 2));
+        assertRoundTrips(new Command.Retreat(PLAYER, ORDER, List.of(new UnitId(UNIT_DEF, 3)), Optional.empty(), 1));
+    }
+
+    /**
+     * Combat commands introduced no new id shapes ({@code PlayerId}/{@code OrderId}/{@code
+     * UnitId}/{@code CardId}/{@code RouteId} were already known composite/scalar ids), only the new
+     * {@code CombatCardSlot} enum — but {@link Command.Retreat} is the first {@code Command} to
+     * combine a {@code List} of composite ids with an {@code Optional} id in the same record, so it
+     * gets its own explicit round-trip coverage (phase doc: call out composite-id/container shapes).
+     */
+    @Test
+    void retreatRoundTripsListAndOptionalOfCompositeIds() {
+        UnitId first = new UnitId(UNIT_DEF, 1);
+        UnitId second = new UnitId(UNIT_DEF, 2);
+        Command.Retreat withRoute = new Command.Retreat(PLAYER, ORDER, List.of(first, second), Optional.of(ROUTE), 3);
+        ObjectNode json = CommandCodec.encode(withRoute);
+        assertTrue(json.get("units").isArray(), "a List must encode as a JSON array");
+        assertEquals(2, json.get("units").size());
+        assertEquals(withRoute, CommandCodec.decode(json));
+
+        Command.Retreat withoutRoute = new Command.Retreat(PLAYER, ORDER, List.of(first), Optional.empty(), 0);
+        ObjectNode withoutRouteJson = CommandCodec.encode(withoutRoute);
+        assertTrue(withoutRouteJson.get("route").isNull(),
+                "an empty Optional must encode as present-but-null, never omitted");
+        assertEquals(withoutRoute, CommandCodec.decode(withoutRouteJson));
+    }
+
+    /** {@link Command.UnplaceCombatCard}'s {@code CombatCardSlot} field round-trips as an enum name. */
+    @Test
+    void unplaceCombatCardSlotEncodesAsEnumName() {
+        Command.UnplaceCombatCard command =
+                new Command.UnplaceCombatCard(PLAYER, ORDER, 0, CombatCardSlot.REINFORCEMENT);
+        ObjectNode json = CommandCodec.encode(command);
+        assertEquals("REINFORCEMENT", json.get("slot").textValue());
+        assertEquals(command, CommandCodec.decode(json));
     }
 
     @Test
