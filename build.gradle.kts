@@ -25,6 +25,10 @@ dependencies {
     // declares no group/version yet — substituted onto the included build's root project.
     implementation("sc-boardgame:engine")
 
+    // Javalin logs request-handler exceptions through SLF4J; without a provider they vanish
+    // into the NOP logger and a 500 leaves no trace. simple = stderr, zero config.
+    runtimeOnly("org.slf4j:slf4j-simple:2.0.17")
+
     // The engine declares this as `implementation` (non-transitive), but its own public facade
     // (`GameState.newGame`, `Ruleset`) traffics in `PVector`/`PSet` directly, so the server needs
     // it on its own compile classpath too. Pinned to the same version the engine uses.
