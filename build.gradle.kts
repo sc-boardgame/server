@@ -1,5 +1,6 @@
 plugins {
     java
+    application
 }
 
 java {
@@ -8,6 +9,10 @@ java {
         // breaks the composite build.
         languageVersion = JavaLanguageVersion.of(24)
     }
+}
+
+application {
+    mainClass = "scboardgame.server.ServerMain"
 }
 
 repositories {
