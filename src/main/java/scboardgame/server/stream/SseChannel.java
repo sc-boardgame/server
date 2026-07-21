@@ -110,6 +110,13 @@ public final class SseChannel {
 
     private static final String LAST_EVENT_ID_HEADER = "Last-Event-ID";
 
+    /**
+     * The priming comment's text (arbitrary — a comment line carries no semantic payload, only its
+     * presence and its flush matter). See {@link #handle(SseClient)}'s priming write for why this
+     * exists.
+     */
+    private static final String PRIMING_COMMENT = "ok";
+
     private final GameHost host;
     private final Seats seats;
     private final int subscriberCapacity;
@@ -180,6 +187,21 @@ public final class SseChannel {
             // next event that may never come.
             worker.interrupt();
         });
+
+        // Firefox priming byte: Javalin flushes the SSE response status/headers before this
+        // method ever runs (see this class's own "Auth timing" note above), but on an otherwise
+        // idle connection — no backfill, no live event yet — not a single body byte follows until
+        // something is actually delivered. Chromium's fetch() resolves on headers alone; Firefox's
+        // does not resolve until at least one body byte arrives, so an idle stream hangs the
+        // client's fetch-based reader indefinitely. An SSE comment line (`: ok\n`) is invisible to
+        // any spec-compliant client (no `id:`/`data:`, so it can't affect Last-Event-ID
+        // resumption or be mistaken for a delivery) and `sendComment` flushes it immediately
+        // (verified against the 7.2.2 jar: `SseClient.sendComment` → `Emitter.emit(String)`,
+        // which writes `: <line>\n` per line and then calls `HttpServletResponse.flushBuffer()`
+        // before returning). Emitting it here, once, ahead of the three-way branch below, covers
+        // all three paths (no-Last-Event-ID drain, backfill+drain, and bootstrap-required) with a
+        // single write.
+        client.sendComment(PRIMING_COMMENT);
 
         try {
             Long lastSeen = parseLastEventId(client.ctx().header(LAST_EVENT_ID_HEADER));

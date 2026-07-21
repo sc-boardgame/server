@@ -2,6 +2,7 @@ package scboardgame.server.stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -111,6 +112,39 @@ class SseChannelTest {
             assertTrue(first.envelope().get("event").has("@kind"), "the event is kind-tagged: " + first.envelope());
         } finally {
             collector.close();
+        }
+    }
+
+    // -- Firefox priming byte: the very first thing written to a fresh, idle connection is a
+    // comment, before any event, so a fetch()-based reader that only resolves on a body byte
+    // (Firefox) never hangs waiting for a game event that may not come for a while --
+
+    @Test
+    void freshIdleConnectionEmitsAPrimingCommentBeforeAnyEvent() throws Exception {
+        running = ServerMain.start(0, SEED);
+        PlayerId seat = running.players().get(0);
+        String token = running.seats().tokensByPlayer().get(seat);
+
+        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl() + SseChannel.PATH))
+                .header("Authorization", "Bearer " + token)
+                .header("Accept", "text/event-stream")
+                .GET()
+                .build();
+        HttpResponse<InputStream> response = CLIENT.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        assertEquals(200, response.statusCode(), "SSE handshake for " + seat + " must succeed");
+
+        // Deliberately never drives a command (unlike the delivery-content test above) — the
+        // whole point is to observe a connection with no game event pending at all, the exact
+        // shape of "just switched seats, nothing has happened yet" that hung Firefox's fetch().
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+            String firstLine = readLineWithTimeout(reader, java.time.Duration.ofSeconds(5));
+            assertNotNull(firstLine,
+                    "expected a priming SSE comment on an idle connection within 5s, but nothing was written at all");
+            assertTrue(firstLine.startsWith(":"),
+                    "the very first line written must be an SSE comment (`:` prefix), not a data/id line "
+                            + "and not a blank line: got " + firstLine);
+        } finally {
+            response.body().close();
         }
     }
 
@@ -407,6 +441,27 @@ class SseChannelTest {
     /** A short, fixed pause for the server's async SSE consumer to actually call {@code GameHost.subscribe} before we flood. */
     private static void awaitSubscription() throws InterruptedException {
         Thread.sleep(300);
+    }
+
+    /**
+     * Reads one line off {@code reader} bounded by {@code timeout}, returning {@code null} on
+     * timeout rather than hanging the test forever — {@link BufferedReader#readLine()} itself has
+     * no timeout parameter, so the blocking read is pushed onto a background (daemon-backed common
+     * pool) thread and joined with a deadline instead.
+     */
+    private static String readLineWithTimeout(BufferedReader reader, java.time.Duration timeout) throws Exception {
+        CompletableFuture<String> future = CompletableFuture.supplyAsync(() -> {
+            try {
+                return reader.readLine();
+            } catch (IOException e) {
+                throw new java.util.concurrent.CompletionException(e);
+            }
+        });
+        try {
+            return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            return null;
+        }
     }
 
     private static final class Collector {
