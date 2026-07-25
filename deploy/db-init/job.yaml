@@ -46,6 +46,14 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
+      # The Harbor project is private, so this is required, not optional — without it the pod sits
+      # in ImagePullBackOff and the Job never completes, reported only as a `oc wait` timeout.
+      # Same secret the game chart's imagePullSecrets names; create it once per namespace:
+      #   oc create secret docker-registry harbor-pull -n sc-games \
+      #     --docker-server=registry.example.com \
+      #     --docker-username='robot$sc-boardgame+sc-boardgame-ci' --docker-password=...
+      imagePullSecrets:
+        - name: harbor-pull
       securityContext:
         runAsNonRoot: true
         seccompProfile:

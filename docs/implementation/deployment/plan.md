@@ -492,8 +492,8 @@ the reason their build-context and BuildKit footnotes exist at all.
 | G1 | ✅ | `.gitea/workflows/build-publish.yml`: two-repo checkout driven by `.engine-ref`, kaniko → Harbor. **Not yet executed by the runner** — see below. |
 | G2 | ✅ | `bootstrap.GameConfig`, `auth.InjectedSeats`, `Bootstrap.fromConfig`, create-or-resume + roster drift guard, `GameRegistry.create(UUID, …)`. 43 new tests. |
 | G3 | ✅ | Javalin `CorsPlugin` scoped to `/api/*`; `SseChannel` preflight bug found and fixed. 9 tests. |
-| G4 | ✅ | `charts/sc-game-server` with `values.schema.json`, three `ci/` cases, golden renders. Every object passes `oc apply --dry-run=server` against `api.example.com`. |
-| G5 | 🟨 | `publish-chart` job, `deploy/db-init/` + `SchemaMigrator` (3 tests), chart README, contract amendments. **The on-cluster end-to-end run is outstanding** — it needs `sc-games` and `games-db`, which the manager's M7 owns (P7). |
+| G4 | ✅ | `charts/sc-game-server` with `values.schema.json`, three `ci/` cases, golden renders. |
+| G5 | ✅ | `publish-chart` job, `deploy/db-init/` + `SchemaMigrator` (3 tests), chart README, contract amendments. Verified end to end on `api.example.com` — see §13. |
 
 ---
 
@@ -547,11 +547,44 @@ arbitrary UID assigned from the namespace range can read and execute it. This is
 for verification; it is confirmed by rendering and server-side dry-run, and remains to be confirmed by
 a running pod in G5's outstanding cluster run.
 
-### What is not yet proven
+**8. The db-init `Job` had no `imagePullSecrets`.**
+Found by running it: the Harbor project is private, so the pod sat in `ImagePullBackOff` and the Job
+never completed — surfacing only as an `oc wait` timeout, with the actual reason three `oc describe`
+levels down. The game chart got its pull secret from `values.yaml`; the standalone Job had nothing.
+Fixed, and the namespace prerequisite is now stated in its README.
 
-The pipeline has never run: the Gitea Actions runner has not built this image, no chart has been
-pushed to Harbor, and no game server has run on the cluster. G0–G4's artifacts are verified as far as
-they can be without that — the full test suite, `helm lint`, golden renders, and
-`oc apply --dry-run=server` against the real API — but "it builds in CI" and "a real game comes up in
-`sc-games`" are still assertions, not observations. They need P4 (the GitHub-side secrets) and P7 (the
-namespace and database) first.
+---
+
+## 13. Verified on the cluster
+
+Run against `api.example.com` in a throwaway `scbg-verify` namespace (deliberately not `sc-games`,
+which the manager's M7 owns), with a real CNPG `games-db` and an image built from this working tree.
+Every resource was deleted afterwards.
+
+| Claim | Result |
+|---|---|
+| The image builds from the two-repo context | ✅ 463 MB, `docker build -f server/Dockerfile .` from the parent |
+| The chart installs and rolls out | ✅ `helm install` → `rollout status` clean |
+| **`restricted-v2` is sufficient — no SCC binding** | ✅ pod annotated `openshift.io/scc: restricted-v2`; §4.3's open claim is now settled |
+| The image's pinned UID is overridden and still works | ✅ `uid=1000850000 gid=0`, not the image's 10001 |
+| A fresh `SCBG_GAME_ID` self-provisions its `game` row | ✅ `/api/meta` reports the configured roster and id |
+| Injected seat tokens authenticate through the Route | ✅ supplied token 200, bogus token 401 |
+| Seat tokens are **not** printed to the container log | ✅ "injected via SCBG_SEAT_TOKENS — not printed" |
+| CORS on `/api/events`, echoing the allowed origin | ✅ incl. `expose-headers: Last-Event-ID` |
+| **No** CORS header on `/admin/*` | ✅ zero `access-control-*` headers |
+| **SSE survives past the router's 30s default** | ✅ held open 75s; the annotation does what it claims |
+| A pod restart resumes rather than duplicating | ✅ same `gameId`, 1 row, `epoch=2`, same token still valid |
+| The db-init Job migrates an empty schema and exits | ✅ "schema migration complete", Job `complete` |
+| The chart publishes to Harbor OCI and pulls back | ✅ robot account + router CA; `--app-version` becomes the default image tag |
+| GitHub → Gitea mirror | ✅ both repos, workflow green, branches and `.engine-ref` present in Gitea |
+
+### What is still not proven
+
+**The Gitea build job has never executed.** `build-publish.yml` triggers on `master` and tags, and
+this work is on a feature branch, so the runner has not yet built an image or pushed a chart itself —
+the image above was built locally and pushed with the same robot credentials the job uses. The
+credential path, the registry, the CA and the chart are all verified; what remains unverified is the
+runner's own environment: whether it can run kaniko, whether `actions/setup-java@v4` resolves there,
+and how long a cold Gradle build takes inside kaniko (§10's second risk). That is answered by the
+first push to `master`, and it is the reason `verify` and `chart-lint` gate the build rather than
+running after it.
