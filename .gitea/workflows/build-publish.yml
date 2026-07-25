@@ -32,6 +32,13 @@ name: build-and-publish
 #   2. Do NOT bind-mount `$PWD` into a `docker run`. The daemon is a separate `dind` sidecar and
 #      that path does not exist in its filesystem. Stream the context in as a tar.
 #
+# ── And one thing about this runner that explains half the rest of the file ──────────────────
+# Its Docker daemon gives containers MTU 1500 on a pod network of 1400, so large downloads
+# black-hole silently while small ones are fine. That is why the JDK, Gradle and helm all arrive
+# as image layers instead of over HTTP, and why kaniko is put on a network of its own. The
+# measurements are in `verify`'s "Install the JDK and Gradle" step. Fixing it properly is one
+# `--mtu=1400` on the runner's `dind` sidecar, which is a cluster change, not this repo's.
+#
 # ── Required Gitea configuration ─────────────────────────────────────────────────────────────
 # Secrets (Settings -> Actions -> Secrets):
 #   HARBOR_USERNAME      robot account name (robot$sc-boardgame+sc-boardgame-ci)
@@ -68,9 +75,14 @@ env:
   IMAGE_NAME: server
   CHART_NAME: sc-game-server
   HELM_VERSION: v3.16.3
-  # Same major as the Dockerfile's build stage. Lifted out of this image rather than fetched by
-  # `actions/setup-java` — see the "Install the JDK" step for the measurement behind that.
+  # Same major as the Dockerfile's build stage. Lifted out of these images rather than fetched
+  # over the network — see the "Install the JDK and Gradle" step for the measurement behind that.
   JDK_IMAGE: eclipse-temurin:24-jdk
+  # Must stay in step with gradle/wrapper/gradle-wrapper.properties; the build step asserts it.
+  GRADLE_IMAGE: gradle:8.14.0-jdk24
+  # The runner pod's network MTU. Kaniko's container is put on a network built to match it —
+  # see the "Build & push" step, which explains why that is load-bearing and not tuning.
+  POD_MTU: 1400
 
 jobs:
   # ───────────────────────────────────────────────────────────────────────────────────────────
@@ -105,34 +117,69 @@ jobs:
           path: rulesEngine
           fetch-depth: 0
 
-      - name: Install the JDK
+      - name: Install the JDK and Gradle
         run: |
           set -euo pipefail
-          # NOT `actions/setup-java`. Anything this runner fetches straight from a public CDN
-          # stalls or times out: the first run of this pipeline sat five minutes on
-          # `curl https://get.helm.sh/...` before dying with `curl: (28) SSL connection timeout`,
-          # and the sibling manager pipeline watched `actions/setup-node` time out on a 57 MB
-          # GitHub release asset and then hang without exiting. `setup-java` fetches a ~190 MB JDK
-          # from the same class of endpoint. Image pulls through the runner's own Docker daemon
-          # are fast and cached, so take the JDK out of the image the Dockerfile itself builds
-          # with — which also makes this a fidelity win, not just a speed one: a verify job that
-          # passes on a different JDK than the image builds with is a verify job that can miss the
-          # failure.
+          # ── Why both toolchains come out of images, and neither off the internet ───────────
+          # This runner's Docker daemon hands every container an MTU of 1500 while the pod network
+          # it sits on is 1400, so any transfer whose path emits full-size segments black-holes.
+          # It is not a slow link — it is a silent one, and only for LARGE responses, which is why
+          # it reads as an unrelated failure every time. Measured from a container on this daemon:
           #
-          # `docker cp` out of a created-but-never-started container, rather than running one:
-          # nothing needs to execute, only the filesystem is wanted.
+          #   registry.npmjs.org  4 MB   OK
+          #   repo1.maven.org     1 MB   OK
+          #   get.helm.sh        17 MB   timeout, 0 bytes        <- failed chart-lint twice
+          #   gradle-8.14-bin.zip 137 MB timeout, 0 bytes        <- failed this job
+          #   ...the same 137 MB on an otherwise identical network built with MTU 1400: 137391539
+          #                                                                             bytes, 0s
+          #
+          # So `actions/setup-java` (~190 MB) and the Gradle wrapper's own distribution download
+          # cannot work here, and the wrapper's failure is especially misleading: its
+          # `networkTimeout=10000` turns the black hole into
+          # `Downloading ... failed: timeout (10000ms)`, which reads like a flaky mirror.
+          #
+          # Image pulls are immune — they are performed by the daemon itself, in the pod's network
+          # namespace, at the pod's MTU. So every tool this job needs arrives as an image layer.
+          # `docker cp` out of a created-but-never-started container: nothing needs to execute,
+          # only the filesystem is wanted.
+          #
+          # The real fix is one line in the runner's own deployment (give `dind` `--mtu=1400`),
+          # which would let all four repos' pipelines drop these workarounds. That is a cluster
+          # change, not this repo's to make. Until it happens, this is how a build gets a JDK.
           docker create --name jdk-bin "${JDK_IMAGE}" >/dev/null
           docker cp jdk-bin:/opt/java/openjdk /opt/java-openjdk
           docker rm jdk-bin >/dev/null
+
+          docker create --name gradle-bin "${GRADLE_IMAGE}" >/dev/null
+          docker cp gradle-bin:/opt/gradle /opt/gradle
+          docker rm gradle-bin >/dev/null
+
           echo "JAVA_HOME=/opt/java-openjdk" >> "$GITHUB_ENV"
           echo "/opt/java-openjdk/bin" >> "$GITHUB_PATH"
+          echo "/opt/gradle/bin" >> "$GITHUB_PATH"
           /opt/java-openjdk/bin/java -version
 
       - name: Build and test
         run: |
           set -euo pipefail
+          # `gradle`, not `./gradlew` — the wrapper's first act is to fetch the 137 MB
+          # distribution the step above explains cannot arrive. Everything else the build
+          # downloads (Maven Central) is small enough to get through unharmed.
+          #
+          # Running a DIFFERENT Gradle than the one developers get from the wrapper would make
+          # this job verify something nobody else builds, so assert they match rather than hope.
+          # GRADLE_IMAGE above is the knob; gradle-wrapper.properties is the source of truth.
+          WRAPPER_VERSION="$(sed -n 's|.*/gradle-\([0-9][^-]*\)-bin\.zip.*|\1|p' \
+            server/gradle/wrapper/gradle-wrapper.properties)"
+          [ -n "$WRAPPER_VERSION" ] || { echo "::error::could not read the wrapper's Gradle version"; exit 1; }
+          gradle --version | grep -qE "^Gradle ${WRAPPER_VERSION}\$" || {
+            echo "::error::GRADLE_IMAGE (${GRADLE_IMAGE}) is not Gradle ${WRAPPER_VERSION}, which the wrapper pins"
+            gradle --version | grep '^Gradle' || true
+            exit 1
+          }
+
           cd server
-          ./gradlew --no-daemon build
+          gradle --no-daemon build
 
       - name: Report whether the DB-backed tests actually ran
         if: always()
@@ -361,11 +408,29 @@ jobs:
 
           CTX_VOL="scbg-server-ctx-${{ github.run_id }}"
           AUX_VOL="scbg-server-aux-${{ github.run_id }}"
-          cleanup() { docker volume rm -f "$CTX_VOL" "$AUX_VOL" >/dev/null 2>&1 || true; }
+          NET="scbg-server-net-${{ github.run_id }}"
+          cleanup() {
+            docker volume rm -f "$CTX_VOL" "$AUX_VOL" >/dev/null 2>&1 || true
+            docker network rm "$NET" >/dev/null 2>&1 || true
+          }
           trap cleanup EXIT
 
           docker volume create "$CTX_VOL" >/dev/null
           docker volume create "$AUX_VOL" >/dev/null
+
+          # ── The network is load-bearing. Do not drop it to "simplify" this ────────────────
+          # kaniko runs each `RUN` in its own container's network namespace, and the FIRST thing
+          # server/Dockerfile does is `./gradlew`, which fetches the 137 MB Gradle distribution.
+          # On this daemon's default network that download black-holes: the daemon hands
+          # containers MTU 1500 while the pod network underneath is 1400, so large responses are
+          # silently dropped rather than refused (the measurement is in verify's toolchain step).
+          # A build on the default network dies minutes in, inside a Dockerfile, with what looks
+          # like a Gradle problem.
+          #
+          # A per-run network at the pod's own MTU removes it: same 137 MB, 0 seconds, complete.
+          # Per-run rather than shared because `capacity: 3` means three of these can exist at
+          # once, and a name collision would be a confusing cross-run failure.
+          docker network create --opt "com.docker.network.driver.mtu=${POD_MTU}" "$NET" >/dev/null
 
           # The build context: both checkouts and the staged `.dockerignore`, which kaniko then
           # applies itself from the context root.
@@ -386,6 +451,7 @@ jobs:
           ' || { echo "::error::the build context did not reach the volume"; exit 1; }
 
           docker run --rm \
+            --network "$NET" \
             -e DOCKER_CONFIG=/aux/.docker \
             -v "$CTX_VOL:/workspace" \
             -v "$AUX_VOL:/aux" \
