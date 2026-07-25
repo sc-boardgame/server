@@ -30,9 +30,10 @@ import org.junit.jupiter.api.Test;
  * variant, rather than shipping a runtime gap.
  *
  * <p>The verified surface counts as measured here (printed on run): {@code Command} = 48,
- * {@code RedactedEvent} = 83, {@code Rejection} = 94 (as of engine M9 combat cards/keywords — up
- * from 26/54/52 at S2's original writing, 40/70/80 at engine M8; this is the drift the alarm was
- * built to catch). These are asserted so a silent engine change is loud.
+ * {@code RedactedEvent} = 83, {@code Rejection} = 96 (as of engine M10.1's {@code BuildUnit}
+ * destroy-cost field — up from 26/54/52 at S2's original writing, 40/70/80 at engine M8, 48/83/94
+ * at engine M9; this is the drift the alarm was built to catch). These are asserted so a silent
+ * engine change is loud.
  */
 class CodecContractTest {
 
@@ -73,7 +74,7 @@ class CodecContractTest {
         }
         int count = Rejection.class.getPermittedSubclasses().length;
         System.out.println("[contract] Rejection permitted subtypes = " + count);
-        assertEquals(94, count, "verified Rejection surface count drifted from 94");
+        assertEquals(96, count, "verified Rejection surface count drifted from 96");
     }
 
     @Test

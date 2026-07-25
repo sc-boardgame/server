@@ -82,7 +82,7 @@ class CommandCodecRoundTripTest {
         // Build.
         assertRoundTrips(new Command.BuildWorkers(PLAYER, ORDER, 3, PAYMENT));
         assertRoundTrips(new Command.BuildTransport(PLAYER, ORDER, ROUTE, PAYMENT));
-        assertRoundTrips(new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT));
+        assertRoundTrips(new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT, Set.of()));
         assertRoundTrips(new Command.BuildBase(PLAYER, ORDER, 2, PAYMENT));
         assertRoundTrips(new Command.PurchaseBuildingOrModule(PLAYER, ORDER,
                 new Command.PurchaseBuildingOrModule.Upgrade.Building(new BuildingDefId("terran_barracks")), PAYMENT));
@@ -154,6 +154,31 @@ class CommandCodecRoundTripTest {
         assertTrue(withoutRouteJson.get("route").isNull(),
                 "an empty Optional must encode as present-but-null, never omitted");
         assertEquals(withoutRoute, CommandCodec.decode(withoutRouteJson));
+    }
+
+    /**
+     * {@link Command.BuildUnit} (M10.1) gained a trailing {@code Set<UnitId> destroys} field for a
+     * tech-required unit's destroy cost. Unlike {@link Command.Retreat}'s {@code List<UnitId>}, a
+     * {@code Set} must round-trip <em>order-insensitively</em> — asserted here via {@code equals} on
+     * the decoded command — while still encoding as a plain JSON array, and an empty set must
+     * round-trip too (the common case: most builds destroy nothing).
+     */
+    @Test
+    void buildUnitDestroysSetRoundTripsOrderInsensitively() {
+        UnitId first = new UnitId(UNIT_DEF, 3);
+        UnitId second = new UnitId(UNIT_DEF, 4);
+        Command.BuildUnit withDestroys =
+                new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT, Set.of(first, second));
+        ObjectNode json = CommandCodec.encode(withDestroys);
+        assertTrue(json.get("destroys").isArray(), "a Set must encode as a JSON array");
+        assertEquals(2, json.get("destroys").size());
+        assertEquals(withDestroys, CommandCodec.decode(json), "a Set round-trips regardless of iteration order");
+
+        Command.BuildUnit noDestroys = new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT, Set.of());
+        ObjectNode noDestroysJson = CommandCodec.encode(noDestroys);
+        assertTrue(noDestroysJson.get("destroys").isArray(), "an empty Set must still encode as a JSON array");
+        assertEquals(0, noDestroysJson.get("destroys").size());
+        assertEquals(noDestroys, CommandCodec.decode(noDestroysJson));
     }
 
     /** {@link Command.UnplaceCombatCard}'s {@code CombatCardSlot} field round-trips as an enum name. */
