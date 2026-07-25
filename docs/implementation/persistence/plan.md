@@ -214,7 +214,7 @@ Both primary keys are the range-scan indexes the read paths need. Migrations are
 
 | Phase | Status | Shipped |
 |-------|:---:|---------|
-| [P1](phases/p1-schema-and-config.md) | ⬜ | |
+| [P1](phases/p1-schema-and-config.md) | ✅ | Dependencies, `persistence` package, `V1__initial_persistence.sql`, `PersistenceConfig`/`Database`/`SqlErrors`/`BuildInfo`, ArchUnit JDBC confinement (proven to bite), `PostgresTestBase`. `./gradlew clean build`: 115 tests, 109 passed, 6 skipped (Docker unavailable on the dev machine — `MigrationTest`/`SchemaConstraintTest` **unverified against a real Postgres**, see the phase's "As implemented" note), 0 failed. No dependency version corrections needed. |
 | [P2](phases/p2-postgres-journal.md) | ⬜ | |
 | [P3](phases/p3-containerization.md) | ⬜ | |
 

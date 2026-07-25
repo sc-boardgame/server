@@ -222,14 +222,14 @@ explicitly.
 
 ## Exit checklist
 
-- [ ] Postgres JDBC, Hikari, Flyway (+ the Postgres dialect module) and Testcontainers resolve on Java 24.
-- [ ] `scboardgame.server.persistence` exists; the ArchUnit JDBC rule is in place and proven to bite.
-- [ ] `V1__initial_persistence.sql` creates all three tables and is present in the built artifact.
-- [ ] `Database.open` pools, applies every setting in task 6, and honors `SCBG_DB_MIGRATE`.
-- [ ] `PersistenceConfig` defaults to `MEMORY`; `POSTGRES` misconfiguration fails fast; the password never prints.
-- [ ] `BuildInfo` returns build-injected versions with a safe fallback and no runtime `git` call.
-- [ ] The Testcontainers harness uses one shared container and skips without Docker.
-- [ ] No runtime behavior changed; the full pre-existing suite is green with no database.
+- [x] Postgres JDBC, Hikari, Flyway (+ the Postgres dialect module) and Testcontainers resolve on Java 24.
+- [x] `scboardgame.server.persistence` exists; the ArchUnit JDBC rule is in place and proven to bite.
+- [x] `V1__initial_persistence.sql` creates all three tables and is present in the built artifact.
+- [x] `Database.open` pools, applies every setting in task 6, and honors `SCBG_DB_MIGRATE` — implemented and unit-inspected; **not yet exercised against a real Postgres** (see "UNVERIFIED" below).
+- [x] `PersistenceConfig` defaults to `MEMORY`; `POSTGRES` misconfiguration fails fast; the password never prints.
+- [x] `BuildInfo` returns build-injected versions with a safe fallback and no runtime `git` call.
+- [x] The Testcontainers harness uses one shared container and skips without Docker.
+- [x] No runtime behavior changed; the full pre-existing suite is green with no database.
 
 ## Notes
 
@@ -239,7 +239,177 @@ connection-leak bugs get written.
 
 ---
 
-## As implemented (P1 — not started)
+## As implemented (P1 — shipped)
 
-_Record here when the phase closes: what shipped, every correction found against the real database
-or the real dependency versions, and anything the plan got wrong._
+**Result:** `./gradlew clean build` is green: **115 tests total, 109 passed, 6 skipped, 0 failed**
+(up from the 82 pre-existing tests measured on this same machine before P1 — the plan's stated
+baseline of 78 could not be reproduced verbatim here, but every pre-existing test still passes
+unedited; the delta is entirely new P1 tests). The 6 skipped are exactly the two Testcontainers-
+backed classes (`MigrationTest`, `SchemaConstraintTest`) — see "Unverified" below. `./gradlew jar`
+was also run standalone and confirmed both `db/migration/V1__initial_persistence.sql` and
+`scboardgame-build.properties` land in `build/libs/sc-board-game-server.jar`.
+
+### What shipped
+
+- `build.gradle.kts`: the four pinned persistence dependencies (task 1) plus `org.slf4j:slf4j-api`
+  (see correction below), the `generateBuildInfo` task (task 8), and its `sourceSets.main.output`
+  wiring.
+- `src/main/java/scboardgame/server/persistence/`: `package-info.java`, `PersistenceConfig.java`,
+  `Database.java`, `SqlErrors.java`, `BuildInfo.java`.
+- `src/main/resources/db/migration/V1__initial_persistence.sql` — the schema from plan.md §7,
+  copied **verbatim**, character-for-character, no changes.
+- `src/test/java/scboardgame/server/ArchitectureTest.java` — extended with the four/five
+  allow-list additions (task 3), the `jdbcIsConfinedToThePersistencePackage` rule, and an automated
+  bite-proof test (`theJdbcConfinementRuleBitesWhenAnOutsideClassImportsSql`) built the same way
+  `CodecContractTest.theAlarmBitesWhenAVariantIsDropped` proves the codec drift alarm — against a
+  small in-memory `JavaClasses` fixture, not a real source-file mutation left in the tree.
+- New tests: `PersistenceConfigTest`, `SqlErrorsTest`, `BuildInfoTest`, `MigrationTest`,
+  `SchemaConstraintTest`, `PostgresTestBase` (harness, no tests of its own), plus
+  `NoDatabaseRegressionTest` (top-level, not in the P1 test table by name, but implements the
+  phase's explicit regression-gate instruction: "assert this explicitly" that `ServerMain.start`
+  still works with no `SCBG_*` variables and no database reachable).
+
+### Corrections found against real dependency versions (task 1)
+
+**None needed a version bump.** All four pinned coordinates from plan.md task 1 —
+`org.postgresql:postgresql:42.7.7`, `com.zaxxer:HikariCP:5.1.0`, `org.flywaydb:flyway-core:10.20.1`
++ `org.flywaydb:flyway-database-postgresql:10.20.1`, and
+`org.testcontainers:postgresql`/`junit-jupiter:1.20.4` — resolved cleanly against the Java 24
+toolchain (`./gradlew dependencies --configuration runtimeClasspath` /
+`--configuration testRuntimeClasspath`, verified before writing any code) and compiled/ran without
+issue. The plan's warning about Flyway 10 needing the separate `-database-postgresql` dialect
+module in a `runtimeOnly` block turned out to be exactly correct and necessary — it *is* required.
+
+**One addition the plan didn't call out:** `SqlErrors`' "log every retry at WARN" requirement
+(task 7) needs `org.slf4j.Logger`/`LoggerFactory` on the **compile** classpath, not just the
+runtime classpath. `slf4j-api` was already present transitively at compile time (Javalin/Jetty pull
+it in), so the build technically compiled without an explicit dependency — but relying on an
+incidental transitive leak for a class that references it directly is fragile (a Javalin upgrade
+could silently drop it), so `implementation("org.slf4j:slf4j-api:2.0.17")` was added explicitly.
+Consequence: `org.slf4j..` also had to be added to `ArchitectureTest`'s facade-ban allow-list
+(alongside the four JDBC-adjacent entries task 3 specifies) — without it, the facade-ban rule
+itself rejects `persistence/` for depending on a "library the server hasn't declared."
+
+**Build script gotcha (not a dependency-version issue, but worth recording):** inside
+`build.gradle.kts`, the top-level `java { toolchain { ... } }` block shadows the `java` package
+root as an unqualified identifier — `java.util.Properties()` / `java.io.ByteArrayOutputStream()`
+fail to resolve ("Unresolved reference: util"/"io") because Kotlin resolves the bare name `java`
+against the script's own `java` extension accessor before ever considering it a package prefix.
+Fixed with explicit `import java.util.Properties` at the top of the file instead of qualifying
+inline. Anyone adding more `java.*` usage to this build script needs the same import, not a
+qualified reference.
+
+**Also switched away from the deprecated `Project.exec` API**: an initial `project.exec { ... }`
+implementation for `git describe` compiled but printed a Gradle-8-line deprecation warning; rewrote
+`gitDescribe` in terms of `providers.exec { ... }` (the current, configuration-cache-friendly
+process-execution API) instead.
+
+### ArchUnit bite-proof (task 3) — both forms performed
+
+1. **Automated, permanent regression test** — `ArchitectureTest.theJdbcConfinementRuleBitesWhenAnOutsideClassImportsSql()`:
+   builds an in-memory `JavaClasses` fixture (a private nested `BadFixture` class with a
+   `java.sql.Connection` field) and asserts the confinement rule reports it by name. Passes.
+2. **One-time manual proof against a real source file**, as instructed: temporarily added
+   `import java.sql.Connection;` plus a `private Connection biteProofField;` field to
+   `src/main/java/scboardgame/server/host/GameHostRegistry.java` (a bare unused import alone
+   produces no bytecode reference for ArchUnit to see — it had to be an actual field/usage), then
+   ran `./gradlew test --tests "scboardgame.server.ArchitectureTest"`. **Exact failure observed:**
+
+   ```
+   Architecture Violation [Priority: MEDIUM] - Rule 'no classes that reside outside of package
+   'scboardgame.server.persistence..' should depend on classes that reside in any package
+   ['java.sql..', 'javax.sql..', 'org.postgresql..', 'com.zaxxer.hikari..', 'org.flywaydb..'],
+   because all JDBC use is confined to scboardgame.server.persistence (persistence/plan.md §6
+   decision 6) — no handler, host, or codec class ever touches a Connection' was violated (1 times):
+   Field <scboardgame.server.host.GameHostRegistry.biteProofField> has type <java.sql.Connection>
+   in (GameHostRegistry.java:0)
+   ```
+
+   The other two `ArchitectureTest` cases (`serverMainSourcesOnlyDependOnTheEngineFacadeAndAllowedLibraries`,
+   `theJdbcConfinementRuleBitesWhenAnOutsideClassImportsSql`) still passed at the same time —
+   confirming the failure was specific to the injected violation, not a broken rule. The import and
+   field were then removed; `git diff` against `GameHostRegistry.java` afterward showed **no
+   changes** (confirmed clean revert), and the full `ArchitectureTest` class was re-run green.
+
+### Design decisions / ambiguities resolved
+
+- **`SqlErrors.withRetries` attempt count vs. task 7's "3x, 50/200/500ms backoff" comment.** The
+  P1 "Tests to write" table states plainly: "`withRetries` gives up after 3 attempts." Read
+  literally, that fixes the **total** call count at 3 — which only needs two inter-attempt backoff
+  gaps (50ms before attempt 2, 200ms before attempt 3). The third backoff value (500ms) from task
+  7's pseudocomment is defined in the `BACKOFFS_MS` array for fidelity with that comment but is
+  never reached at the current `MAX_ATTEMPTS = 3` — documented explicitly in `SqlErrors`' javadoc
+  so a future reader isn't puzzled by dead-looking array capacity. If P2 or later phases want a 4th
+  attempt, raising `MAX_ATTEMPTS` makes that value live with no other change.
+- **`Database.inTransaction`/`SqlErrors.withRetries` both declare `throws SQLException`** (checked,
+  not wrapped) — deliberate, so the "rethrows the original" test requirement is literal (`assertSame`,
+  not just `instanceof`), and so P2's `PostgresJournal.append` can compose them directly:
+  `SqlErrors.withRetries("append", () -> db.inTransaction(conn -> { ... }))`.
+- **`BuildInfo`'s test seam takes a `ClassLoader`, not a `Class<?>`.** An earlier draft took an
+  anchor `Class<?>` and called `anchor.getResourceAsStream(RESOURCE_NAME)`, but `RESOURCE_NAME`
+  necessarily starts with `/` (the resource lives at the classpath root, not next to `BuildInfo`'s
+  own package) — and `Class#getResourceAsStream` with a leading `/` is *always* absolute regardless
+  of which class it's called on, so the "missing resource" test case could never actually exercise
+  the fallback (it kept finding the real generated file). Switched to
+  `ClassLoader#getResourceAsStream` (root-relative already, no leading `/` needed) with an isolated
+  `new URLClassLoader(new URL[0], null)` in the test to reliably get a true miss.
+- **`PostgresTestBase` gives `MigrationTest` its own per-test database inside the shared container**
+  (`freshDatabaseConfig`, a plain `CREATE DATABASE` against the container's admin connection — not
+  a second container) rather than routing it through the one `sharedDatabase()` every other DB test
+  reuses. `MigrationTest` needs to observe Flyway migrating from a genuinely empty schema and
+  running `migrate` twice as a no-op; sharing a database that `SchemaConstraintTest` (or a future
+  test) has already migrated and populated would make "empty database" untestable and risk one
+  class's schema state leaking into another's, given JUnit doesn't guarantee test-class execution
+  order.
+
+### UNVERIFIED — no Docker on this machine
+
+**This machine has no `docker` or `podman` binary at all**, confirmed before writing any test code.
+`PostgresTestBase.gateOnDockerAvailability()` (a static `@BeforeAll` on the shared base, guaranteed
+to run before any container is touched — the field backing the singleton container is never even
+constructed if the assumption fails) calls `Assumptions.assumeTrue(DockerClientFactory.instance()
+.isDockerAvailable())`, wrapped in a `try/catch (Throwable)` so a probing failure can never surface
+as anything but a skip. Confirmed empirically: `./gradlew clean build` reports `MigrationTest`'s 2
+tests and `SchemaConstraintTest`'s 4 tests as **SKIPPED**, completes in ~7–8 seconds with no
+multi-minute hang, and every non-DB test (`PersistenceConfigTest`, `SqlErrorsTest`, `BuildInfoTest`,
+`ArchitectureTest`, `NoDatabaseRegressionTest`, and the entire pre-existing suite) runs and passes
+for real.
+
+**Consequently, the following are UNVERIFIED against a real PostgreSQL and remain P1's open risk
+for whoever next runs this with Docker available:**
+- That `Database.open` actually applies every session/pool setting in task 6's table against a
+  live server (the connection-init SQL string was checked for syntactic plausibility only, never
+  executed against real Postgres).
+- `MigrationTest`'s three assertions (fresh migrate succeeds, migrate-twice is a no-op, validate
+  passes afterward) — the SQL and Flyway wiring look correct by inspection, but Flyway's exact
+  behavior (particularly around `cleanDisabled` defaults, which needed no override here since
+  nothing calls `clean()`) has not been exercised.
+- `SchemaConstraintTest`'s four constraint assertions (`event_count > 0`, the composite PK, the
+  status `CHECK`, and cascade delete) — the DDL is copied verbatim from a reviewed spec, but the
+  exact Postgres `SQLState` values asserted (`23514` for both check violations, `23505` for the
+  PK) have not been confirmed against a live server, only against pgjdbc's documented SQLSTATE
+  table.
+- `PostgresTestBase`'s container lifecycle itself (image pull, startup timing, the shared-container
+  reuse across classes, the `freshDatabaseConfig`/`CREATE DATABASE` isolation strategy for
+  `MigrationTest`) has never actually started a container.
+
+**Whoever picks up P2 should run this phase's DB-backed tests first, on a machine with Docker,
+before building on top of `Database`/`PersistenceConfig`/the schema** — this note exists precisely
+so that gap isn't silently forgotten.
+
+### What P2 needs to know
+
+- `Database.inTransaction` and `SqlErrors.withRetries` are both implemented and unit-tested
+  (`SqlErrorsTest`) but have **no caller yet** — exactly as the phase doc's "Notes" section says to
+  expect. Their signatures (`inTransaction(SqlFunction<T>) throws SQLException`,
+  `withRetries(String, Callable<T>) throws SQLException`, rethrowing the original exception
+  unwrapped) are stable and ready for `PostgresJournal.append` to compose directly.
+- `ServerMain` was **not touched at all** in P1 — verified by grep, and implicitly by
+  `ArchitectureTest` importing and checking all of `scboardgame.server..` including `ServerMain`.
+  P2 task 9 is the first phase that wires persistence into it.
+- `PersistenceConfig.gameId()` is already `Optional<UUID>`-typed and parses `SCBG_GAME_ID` today,
+  ready for P2's resume-or-provision branch — nothing more to add there.
+- The Testcontainers harness (`PostgresTestBase`) is ready to extend for P2's much larger DB-backed
+  test list (`PostgresJournalTest`, `GameRegistryLeaseTest`, etc.) — reuse `sharedDatabase()`/
+  `truncateSharedTables()` for anything that just needs a migrated schema; only reach for
+  `freshDatabaseConfig` if a test specifically needs to drive Flyway itself from empty.
