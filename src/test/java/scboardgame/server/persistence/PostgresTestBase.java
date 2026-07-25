@@ -8,6 +8,8 @@ import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -50,6 +52,8 @@ import org.testcontainers.utility.DockerImageName;
  */
 public abstract class PostgresTestBase {
 
+    private static final Logger LOG = LoggerFactory.getLogger(PostgresTestBase.class);
+
     // Matches docker-compose.yml (postgres:17-alpine); Flyway 10.20.1 supports PostgreSQL 17+.
     private static final DockerImageName POSTGRES_IMAGE = DockerImageName.parse("postgres:17-alpine");
 
@@ -70,13 +74,53 @@ public abstract class PostgresTestBase {
 
     private static boolean dockerAvailable() {
         try {
-            return DockerClientFactory.instance().isDockerAvailable();
+            boolean available = DockerClientFactory.instance().isDockerAvailable();
+            if (!available) {
+                logUnderlyingSkipReason();
+            }
+            return available;
         } catch (Throwable t) {
             // isDockerAvailable() is documented to return false rather than throw, but this is the
             // one place in the whole harness where "Docker isn't there" absolutely must not
             // surface as anything other than a skip, so the net is deliberately as wide as
             // Throwable rather than a narrower exception type.
+            LOG.warn("Docker availability probe itself threw unexpectedly (rather than returning "
+                    + "false, as isDockerAvailable() is documented to do) — treating this as "
+                    + "\"Docker unavailable\" so DB-backed tests skip cleanly, but this is worth "
+                    + "investigating rather than assuming it means the same thing as no Docker at all.",
+                    t);
             return false;
+        }
+    }
+
+    /**
+     * {@link DockerClientFactory#isDockerAvailable()} collapses every failure mode — "no Docker
+     * installed on this machine at all" and "Docker is installed and running but Testcontainers
+     * can't talk to it" (API version mismatch, permission denied on the socket, daemon down) —
+     * into the identical {@code false}, and JUnit then reports the identical bare SKIPPED for
+     * both. That collapse is exactly why this suite's Docker-vs-Docker-29 incompatibility ("client
+     * version 1.32 is too old") went unnoticed for as long as it did: the underlying exception was
+     * real and specific, but nothing surfaced it anywhere {@code ./gradlew test} prints by default
+     * (only {@code --info} shows it, and only from Testcontainers' own logger, several strategies
+     * deep in the log).
+     *
+     * <p>{@link DockerClientFactory#client()} fails fast from a cached failure once the probe has
+     * already run (see its source: {@code cachedClientFailure} is stashed and rethrown, not
+     * re-derived), so calling it again here does not re-probe Docker or slow anything down — it
+     * just recovers the real exception so it can be logged at WARN, which Gradle's default test
+     * logging does surface. A genuinely Docker-less machine will log something like "Cannot
+     * connect to the Docker daemon"; a present-but-broken one will log the actual incompatibility.
+     * Either way, the next person sees why, not just that.
+     */
+    private static void logUnderlyingSkipReason() {
+        try {
+            DockerClientFactory.instance().client();
+        } catch (Throwable t) {
+            LOG.warn("DB-backed persistence tests are skipping because Testcontainers reports "
+                    + "Docker as unavailable. If Docker is genuinely not installed/running here, "
+                    + "this is expected. If Docker IS installed and running, this is NOT a real "
+                    + "\"no Docker\" case — something is broken and needs fixing, not skipping. "
+                    + "Underlying reason: {}", t.toString(), t);
         }
     }
 

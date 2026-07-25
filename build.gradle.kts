@@ -67,8 +67,26 @@ dependencies {
     implementation("org.flywaydb:flyway-core:10.20.1")
     runtimeOnly("org.flywaydb:flyway-database-postgresql:10.20.1")
 
-    testImplementation("org.testcontainers:postgresql:1.20.4")
-    testImplementation("org.testcontainers:junit-jupiter:1.20.4")
+    // Pinned at 1.20.4 (P1 plan) shipped a docker-java that hardcoded API negotiation at v1.32.
+    // Docker 29.x's daemon rejects anything below v1.40 ("client version 1.32 is too old"), so on
+    // this machine (Docker 29.6.2) every container-backed test silently skipped via
+    // PostgresTestBase's Docker-availability gate rather than failing loudly.
+    //
+    // 1.21.4 is the fix, not just a newer number: 2.0.2 first raised the negotiated API version to
+    // 1.44 (github.com/testcontainers/testcontainers-java #11216), which broke older Docker Engines
+    // that only speak <1.44; 1.21.4 and 2.0.3 both backport the follow-up fix (#11346) that tries
+    // 1.44 and falls back to 1.32, so a single build now works against both old and new Docker.
+    // 1.21.4's own release notes state exactly this: "This release makes version 1.21.x works with
+    // recent Docker Engine changes."
+    //
+    // Testcontainers 2.x was deliberately NOT chosen even though it carries the identical fix:
+    // as of this writing org.testcontainers:postgresql and org.testcontainers:junit-jupiter have no
+    // 2.x artifacts published to Maven Central at all (metadata tops out at 1.21.4; the 2.x line
+    // only publishes the core `testcontainers` artifact there) — so pulling it in would mean an
+    // unpublished/relocated dependency, not just a version bump. 1.21.4 is a same-major, same-module
+    // patch release: lowest-risk fix that resolves cleanly via mavenCentral().
+    testImplementation("org.testcontainers:postgresql:1.21.4")
+    testImplementation("org.testcontainers:junit-jupiter:1.21.4")
 }
 
 tasks.withType<JavaCompile>().configureEach {
