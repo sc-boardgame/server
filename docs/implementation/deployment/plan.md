@@ -616,6 +616,23 @@ act is `./gradlew`.
 The real fix is `--mtu=1400` on the runner's `dind` sidecar, which would let all four repos delete
 these workarounds. That is a cluster change, in the gitops repo, and is deliberately not made here.
 
+**9a. …and the first attempt at that workaround quietly claimed Harbor's own subnet.**
+Giving kaniko a *per-run* network let Docker choose the subnet, which on this daemon is not the
+usual `172.x`: the 172.16/12 pool is unavailable, so networks are allocated out of
+**192.168.0.0/16 in /20 chunks**. The lowest chunk, `192.168.0.0/20`, spans
+192.168.0.0–192.168.15.255 — and **Harbor is 192.0.2.10**. A build that drew that chunk put the
+registry's own address on its bridge, so ARP went unanswered and kaniko failed at its first act:
+
+    Get "https://registry.example.com/v2/": dial tcp 192.0.2.10:443: connect: no route to host
+
+which reads as a cluster or DNS outage and is neither. Three earlier builds had passed only because
+other networks happened to be holding the low chunks — a coin toss, not a fix. The build network is
+now **one shared network with an explicitly pinned subnet** (`172.30.99.0/24`), created idempotently
+because `capacity: 3` allows concurrent builds and the same fixed subnet cannot be allocated three
+times, and the job asserts both its subnet and its MTU before using it. Worth knowing beyond this
+repo: on this cluster *any* `docker network create` that lets Docker pick the subnet can swallow the
+LAN the cluster's own services live on.
+
 **10. Four workflow defects, each of which read as a different kind of error.**
 - **kaniko saw an empty context.** `docker run -v "$PWD:/workspace"` asks the *daemon* to bind a path
   that exists only inside the *job container*; the daemon is a separate `dind` sidecar, so it created
