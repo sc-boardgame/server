@@ -1,0 +1,229 @@
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+# sc-game-server — one release per game.
+#
+# Defaults target the COPJO single-node OpenShift cluster (api.example.com): Harbor at
+# registry.example.com, apps on *.apps.example.com, `restricted-v2` SCC (arbitrary UID).
+# Everything cluster-specific is a value, so the same chart renders on vanilla Kubernetes with
+# route.enabled=false / ingress.enabled=true.
+#
+# THE MANAGER SETS THESE PROGRAMMATICALLY. It builds `spec.sources[0].helm.valuesObject` on an
+# Argo CD Application from its own database rows — see manager/docs/implementation/contracts.md
+# §1.2 and §4. values.schema.json is what turns a mistake there into a render-time error with a
+# message instead of a release that comes up serving the wrong thing.
+#
+# Anything the manager does not set must have a working default here. Only `game.id`,
+# `game.players` and `tokens.existingSecret` have no sensible default and are required.
+# ─────────────────────────────────────────────────────────────────────────────────────────────
+
+nameOverride: ""
+fullnameOverride: ""
+
+# ── The game this release serves ────────────────────────────────────────────────────────────
+game:
+  # Full uuid. Becomes SCBG_GAME_ID and the sc-boardgame.io/game-id label. The container creates
+  # the `game` row at this id on first start and resumes it on every restart, so it is the one
+  # value that ties a pod, a database row and the manager's session record together.
+  id: ""
+
+  # Engine PlayerIds, in seat order — ORDER IS LOAD-BEARING, it is the turn order the journal is
+  # folded against. Generic seats (manager plan.md D8); display names are mapped manager-side and
+  # the engine never learns them.
+  players: []
+
+  # int64. Quoted deliberately: an unquoted integer near the int64 limit does not survive a
+  # YAML -> JSON -> YAML round trip through Argo CD's valuesObject as an exact integer.
+  seed: "0"
+
+  ruleset:
+    broodWar: false
+    variants: []
+
+image:
+  registry: registry.example.com
+  repository: sc-boardgame/server
+  # Empty = fall back to .Chart.AppVersion, which CI stamps with the image built alongside the
+  # chart. `digest` wins over `tag` when both are set.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# Pull secret for Harbor. Created out of band in the games namespace and referenced by name — no
+# secret material in a values file, and Argo CD renders with `helm template`, which cannot look
+# up an existing one.
+imagePullSecrets:
+  - name: harbor-pull
+
+# ── Tokens ───────────────────────────────────────────────────────────────────────────────────
+# The manager creates this Secret BEFORE the Application and deletes it after the Application is
+# gone (contracts.md §4, "ordering"). The chart only names it: a chart that starts before its
+# existingSecret exists produces a pod stuck in CreateContainerConfigError, which Argo reports as
+# Progressing for a long and confusing time.
+tokens:
+  existingSecret: ""
+  # Key holding the admin token (X-Admin-Token). Consumed as SCBG_ADMIN_TOKEN.
+  adminTokenKey: adminToken
+  # Key holding ALL seat tokens as one packed string: "player1=<tok>,player2=<tok>".
+  # One key, not one per seat, because Helm cannot assemble a single env var out of N secret keys
+  # — see the chart README's "Why the tokens are packed into one key".
+  seatTokensKey: seatTokens
+
+# ── Persistence ──────────────────────────────────────────────────────────────────────────────
+# The database is NOT deployed by this chart. It is a CNPG cluster that already exists in the
+# games namespace, shared by every game server; this chart only connects to it.
+database:
+  # false switches the container to in-memory persistence: the game is real and playable but
+  # dies with the pod. Useful for smoke-testing the chart before a database exists; never the
+  # deployment mode.
+  enabled: true
+  host: games-db-rw
+  port: 5432
+  name: scboardgame
+  # CNPG's generated `<cluster>-app` secret. Keys `username` and `password`.
+  existingSecret: games-db-app
+  usernameKey: username
+  passwordKey: password
+  # false => the container runs Flyway `validate` and fails fast on an unmigrated schema.
+  # Games must NOT migrate: they share one schema, and a per-game migration is a per-game race.
+  # `deploy/db-init/` owns the schema, applied once per database. See the chart README.
+  migrate: false
+
+# ── CORS ─────────────────────────────────────────────────────────────────────────────────────
+# Gameplay is cross-origin by design: one shared ui-browser deployment, one API Route per game.
+# Empty allowedOrigins => the server sends no CORS headers at all and the browser cannot talk to
+# it. The manager always sets these explicitly (contracts.md §2.3).
+cors:
+  enabled: true
+  allowedOrigins:
+    - https://play.apps.example.com
+    - https://manager.apps.example.com
+
+service:
+  type: ClusterIP
+  port: 7070
+  annotations: {}
+  labels: {}
+
+# ── OpenShift Route (the cluster's normal ingress path) ─────────────────────────────────────
+route:
+  enabled: true
+  # The manager sets this to game-<shortId>.apps.<cluster-domain>. Empty lets the router assign.
+  host: ""
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  annotations:
+    # NOT OPTIONAL. The OpenShift router's default server timeout is 30 seconds; an SSE stream is
+    # an idle-for-minutes HTTP response, so without this every event feed dies after 30s and the
+    # symptom looks exactly like a client bug. This is the cluster-side twin of the
+    # `proxy_read_timeout 1h;` ui-browser/deploy/README.md calls "the one hard requirement".
+    haproxy.router.openshift.io/timeout: 1h
+  labels: {}
+
+# ── Plain-Kubernetes ingress (alternative to route) ─────────────────────────────────────────
+ingress:
+  enabled: false
+  className: ""
+  annotations:
+    # nginx-ingress equivalents of the two things that matter for SSE.
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+  hosts:
+    - host: game.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  # The game server never calls the Kubernetes API. Not mounting a token is the difference
+  # between an RCE in the server reading game state and one holding a namespace credential.
+  automountServiceAccountToken: false
+
+# ── Pod / container security ────────────────────────────────────────────────────────────────
+# Deliberately no runAsUser: the image declares USER 10001, but OpenShift's restricted-v2 SCC
+# assigns a UID from the namespace range and rejects a pinned one. The install tree is copied
+# root-owned and world-readable, so an arbitrary assigned UID can read and execute it — which is
+# why this chart needs no SCC binding.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# The JVM writes hsperfdata and temp files; a read-only root filesystem otherwise turns that into
+# a startup failure. One emptyDir, mounted at /tmp.
+writableVolumes:
+  enabled: true
+  tmp:
+    sizeLimit: 64Mi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+# ── Probes ───────────────────────────────────────────────────────────────────────────────────
+# GET /api/health is trivial and unauthenticated. The startup probe is the important one:
+# resuming a long game folds its entire journal at boot, after Flyway validate, and a liveness
+# probe with an ordinary initialDelay would kill a slow resume in a loop that looks like a crash.
+probes:
+  startup:
+    enabled: true
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    failureThreshold: 60 # up to 5 minutes to fold a long journal
+    timeoutSeconds: 3
+  liveness:
+    enabled: true
+    periodSeconds: 15
+    failureThreshold: 4
+    timeoutSeconds: 3
+  readiness:
+    enabled: true
+    periodSeconds: 5
+    failureThreshold: 3
+    timeoutSeconds: 3
+
+# `Running.stop()` drains commands already in flight before closing the pool, so a SIGTERM'd
+# container leaves a consistent last_seq for its replacement to resume from. A 30s default that
+# expires mid-drain throws that away.
+terminationGracePeriodSeconds: 45
+
+# ── NetworkPolicy (optional) ────────────────────────────────────────────────────────────────
+# Ingress from the OpenShift router only. Off by default because it needs the router namespace's
+# actual labels, which differ between clusters.
+networkPolicy:
+  enabled: false
+  routerNamespaceSelector:
+    matchLabels:
+      policy-group.network.openshift.io/ingress: ""
+
+extraEnv: []
+extraVolumes: []
+extraVolumeMounts: []
+
+podAnnotations: {}
+podLabels: {}
+commonLabels: {}
+commonAnnotations: {}
+
+nodeSelector: {}
+affinity: {}
+tolerations: []
+priorityClassName: ""
+
+# JAVA_OPTS the image sets by default already caps heap at 75% of the container limit and exits
+# on OOM. Override only with a reason.
+javaOpts: ""

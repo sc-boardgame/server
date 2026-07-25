@@ -1,0 +1,191 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "sc-game-server.fullname" . }}
+  labels:
+    {{- include "sc-game-server.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  # EXACTLY ONE, and not a value. One game has one authoritative writer: the Postgres journal's
+  # lease/epoch fencing means a second container would fence the first, whose in-flight commands
+  # then fail with 409. A `replicas` knob whose only other setting is "break the game" is worse
+  # than no knob.
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    # Recreate, not RollingUpdate, for the same reason: a rolling update deliberately runs two
+    # pods at once, so every rollout would fence the game mid-move.
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "sc-game-server.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- /* Assembled into one dict so the key is omitted entirely when nothing sets it — an
+             empty `annotations:` renders as null and the API server rejects it. */}}
+      {{- $podAnnotations := merge (dict) .Values.podAnnotations .Values.commonAnnotations }}
+      {{- with $podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "sc-game-server.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "sc-game-server.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: game-server
+          image: {{ include "sc-game-server.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          env:
+            # ── the game this container serves ──────────────────────────────────────────────
+            - name: SCBG_PORT
+              value: {{ .Values.service.port | quote }}
+            - name: SCBG_GAME_ID
+              value: {{ required "game.id is required — it ties this pod, its database row and the manager's session record together" .Values.game.id | quote }}
+            - name: SCBG_PLAYERS
+              value: {{ include "sc-game-server.players" . | quote }}
+            - name: SCBG_SEED
+              # Quoted through toString: an int64 near the limit does not survive a
+              # YAML -> JSON -> YAML round trip through Argo CD's valuesObject as an exact number.
+              value: {{ .Values.game.seed | toString | quote }}
+            - name: SCBG_RULESET
+              value: {{ .Values.game.ruleset | toJson | quote }}
+
+            # ── tokens (minted by the manager, never by this container) ─────────────────────
+            {{- $tokenSecret := required "tokens.existingSecret is required — the manager creates it BEFORE the Application; a chart that starts without it leaves a pod in CreateContainerConfigError that Argo reports as Progressing" .Values.tokens.existingSecret }}
+            - name: SCBG_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokenSecret }}
+                  key: {{ .Values.tokens.adminTokenKey }}
+            - name: SCBG_SEAT_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $tokenSecret }}
+                  key: {{ .Values.tokens.seatTokensKey }}
+
+            # ── persistence ─────────────────────────────────────────────────────────────────
+            {{- if .Values.database.enabled }}
+            - name: SCBG_PERSISTENCE
+              value: postgres
+            - name: SCBG_DB_URL
+              value: {{ include "sc-game-server.jdbcUrl" . | quote }}
+            - name: SCBG_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "database.existingSecret is required when database.enabled" .Values.database.existingSecret }}
+                  key: {{ .Values.database.usernameKey }}
+            - name: SCBG_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.existingSecret }}
+                  key: {{ .Values.database.passwordKey }}
+            - name: SCBG_DB_MIGRATE
+              # Games validate; they never migrate. They share one schema, so a per-game
+              # migration is a per-game race — deploy/db-init/ owns it, once per database.
+              value: {{ .Values.database.migrate | quote }}
+            {{- else }}
+            - name: SCBG_PERSISTENCE
+              value: memory
+            {{- end }}
+
+            # ── CORS ────────────────────────────────────────────────────────────────────────
+            {{- if and .Values.cors.enabled .Values.cors.allowedOrigins }}
+            - name: SCBG_CORS_ALLOWED_ORIGINS
+              # Gameplay is cross-origin by design (one shared ui-browser, one Route per game).
+              # Omitted entirely when disabled, which is the server's "send no CORS headers" mode.
+              value: {{ join "," .Values.cors.allowedOrigins | quote }}
+            {{- end }}
+            {{- with .Values.javaOpts }}
+            - name: JAVA_OPTS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- if .Values.probes.startup.enabled }}
+          startupProbe:
+            # The one that matters. Resuming a long game folds its whole journal at boot, after
+            # Flyway validate; without a startup probe the liveness probe kills a slow resume in a
+            # restart loop that looks like a crash.
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: {{ .Values.probes.startup.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+            timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+          {{- end }}
+          {{- if .Values.probes.liveness.enabled }}
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+          {{- end }}
+          {{- if .Values.probes.readiness.enabled }}
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            {{- if .Values.writableVolumes.enabled }}
+            # readOnlyRootFilesystem is on; the JVM still writes hsperfdata and temp files.
+            - name: tmp
+              mountPath: /tmp
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        {{- if .Values.writableVolumes.enabled }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.writableVolumes.tmp.sizeLimit }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

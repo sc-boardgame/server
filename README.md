@@ -32,7 +32,10 @@ client can drive a whole game (create → Setup → a full no-combat round) over
 per-seat-redacted SSE event feed, reconnect via `Last-Event-ID`, and the game is durably journalled
 and restart-recoverable — in memory, to a local file, or to a central PostgreSQL database. `./gradlew
 build` is green: **190 tests, 190 passed, 0 skipped, 0 failed**, including every database-backed
-test run for real against **PostgreSQL 17**. The container stack (`Dockerfile` +
+test run for real against **PostgreSQL 17**. Deployment (G0–G5) then added env-driven provisioning,
+injected seat tokens, CORS, the `sc-game-server` Helm chart and the GitHub→Gitea→Harbor pipeline —
+`./gradlew build` is green at **245 tests, 245 passed, 0 skipped, 0 failed**. The container stack
+(`Dockerfile` +
 `docker-compose.yml`, see "Run with Docker" below) has been built and driven end to end, including a
 real restart-resume with a pinned `SCBG_GAME_ID`.
 
@@ -91,6 +94,33 @@ Once it's up:
 - `docker compose down && docker compose up` keeps your data — it lives in the `pgdata` named
   volume, not in the container's writable layer. `docker compose down -v` deletes it.
 
+## Run on Kubernetes
+
+The server also ships as a **Helm chart**, [`charts/sc-game-server`](charts/sc-game-server) — one
+release per game, published to Harbor as an OCI artifact by the pipeline in `.gitea/workflows/`. It
+is what the [`manager`](../manager) instantiates when someone clicks "create game": an Argo CD
+`Application` per game, carrying the roster, ruleset, seed and token `Secret` as inline values.
+
+```sh
+helm install game-9f3c1a2b oci://registry.example.com/sc-boardgame/sc-game-server \
+  --version 0.1.0 -n sc-games -f my-game.yaml
+```
+
+Three things worth knowing before you reach for it:
+
+- **The game comes from the environment.** `SCBG_PLAYERS`, `SCBG_RULESET`, `SCBG_SEED` (set together
+  or not at all) provision an arbitrary roster; `SCBG_SEAT_TOKENS` (`player1=<tok>,player2=<tok>`)
+  injects seat tokens instead of minting them, which is what lets a player's token survive a
+  container restart. `SCBG_CORS_ALLOWED_ORIGINS` turns on CORS for `/api/*` only. With none of them
+  set, everything behaves exactly as it always has.
+- **The schema is not the chart's job.** Game containers run Flyway `validate`; something has to
+  migrate first. That is [`deploy/db-init/`](deploy/db-init), run once per database.
+- **Argo CD is not this repo's job either.** The pipeline stops at `helm push`; the manager creates
+  and deletes one `Application` per game.
+
+The build order, the decisions behind it and the CI/CD topology are in
+[`docs/implementation/deployment/plan.md`](docs/implementation/deployment/plan.md).
+
 ## Documents
 
 - [`docs/quickstart.md`](docs/quickstart.md) — get a server running and drive a game against it.
@@ -101,4 +131,8 @@ Once it's up:
   [diagram](docs/architecture-diagram.png).
 - [`docs/implementation/plan.md`](docs/implementation/plan.md) — the staged build order (S0–S6)
   and what each phase actually shipped.
+- [`docs/implementation/deployment/plan.md`](docs/implementation/deployment/plan.md) — the Helm
+  chart, the container-provisioning surface, and the delivery pipeline (G0–G5).
+- [`charts/sc-game-server/README.md`](charts/sc-game-server/README.md) — the chart's values
+  reference and the five details that fail quietly if they are changed.
 - [`summarization.md`](summarization.md) — onboarding guide for AI agents.

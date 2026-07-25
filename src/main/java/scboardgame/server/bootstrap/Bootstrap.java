@@ -44,6 +44,32 @@ public final class Bootstrap {
     }
 
     /**
+     * A fresh {@code GameState} for an <em>arbitrary</em> roster, ruleset and seed — the same {@code
+     * GameState.newGame} call {@link #twoPlayerBaseGame(long)} makes, with the hardcoded config
+     * replaced by supplied values. This is the seam the class header always anticipated ("the same
+     * seam S6 later drives from {@code POST /admin/bootstrap}"), now reached from two directions:
+     * that endpoint, and a container configured by {@code SCBG_PLAYERS}/{@code SCBG_RULESET}/{@code
+     * SCBG_SEED} ({@link GameConfig}).
+     *
+     * <p>{@link #twoPlayerBaseGame(long)} deliberately survives rather than becoming a call to this
+     * method with the old constants inlined at the call site: it is the documented default an
+     * unconfigured server starts from, and every existing test names it.
+     *
+     * @throws IllegalArgumentException if fewer than two seats are given — {@code GameState.newGame}
+     *         has no meaningful single-player form, and failing here names the problem better than
+     *         whatever the engine would do with it.
+     */
+    public static Provisioned fromConfig(List<PlayerId> seats, Ruleset ruleset, long seed) {
+        if (seats.size() < 2) {
+            throw new IllegalArgumentException(
+                    "a game needs at least 2 seats, got " + seats.size() + ": " + seats);
+        }
+        PVector<PlayerId> players = TreePVector.from(seats);
+        GameState state = GameState.newGame(players, ruleset, seed);
+        return new Provisioned(state, ruleset, seed, List.copyOf(seats));
+    }
+
+    /**
      * The freshly-provisioned {@code state} plus everything needed to re-fold it from scratch
      * later ({@code seats}/{@code ruleset}/{@code seed} — architecture.md §7's re-foldable seed
      * record) — {@code seats} is carried separately from {@code state.flow().turnOrder()} only

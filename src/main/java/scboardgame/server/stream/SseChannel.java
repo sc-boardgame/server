@@ -4,6 +4,7 @@ import engine.event.Event;
 import engine.state.PlayerId;
 import engine.view.EventRedactor;
 import engine.view.RedactedEvent;
+import io.javalin.http.HandlerType;
 import io.javalin.http.sse.SseClient;
 import io.javalin.router.JavalinDefaultRoutingApi;
 import java.util.List;
@@ -162,9 +163,33 @@ public final class SseChannel {
         this.retentionWindow = retentionWindow;
     }
 
-    /** Registers the {@code before} auth filter and the SSE route itself on {@code routes}. */
+    /**
+     * Registers the {@code before} auth filter and the SSE route itself on {@code routes}.
+     *
+     * <p><b>The filter deliberately does not run for {@code OPTIONS}.</b> A CORS preflight carries
+     * no {@code Authorization} header — by specification, the browser strips credentials from it —
+     * so authenticating it would reject every preflight with 401 and the real request would never
+     * be sent. Because this is a {@code before} filter and Javalin registers plugin handlers after
+     * the routes declared in {@code Javalin.create}, it runs <em>ahead</em> of the CORS plugin's
+     * own handler, so without this guard it wins and the stream can never start cross-origin.
+     *
+     * <p>That failure is invisible from the server side: the log shows a 401 on an {@code OPTIONS}
+     * nobody sent deliberately, and the browser reports only that the {@code EventSource} did not
+     * connect. This is precisely the "it fails in a way that looks like the stream just never
+     * starts" case {@code manager/docs/implementation/contracts.md} §2.3 warns about — found by
+     * {@code http.CorsTest.theEventStreamIsInsideTheCorsScope}, not by inspection.
+     *
+     * <p>Skipping the filter exposes nothing: an {@code OPTIONS} never reaches {@link #handle}, and
+     * a preflight response carries no game data. When CORS is not configured at all the request
+     * simply 404s, exactly as it did before.
+     */
     public void register(JavalinDefaultRoutingApi routes) {
-        routes.before(path, ctx -> BearerAuth.requireSeat(ctx, seats));
+        routes.before(path, ctx -> {
+            if (ctx.method() == HandlerType.OPTIONS) {
+                return;
+            }
+            BearerAuth.requireSeat(ctx, seats);
+        });
         routes.sse(path, this::handle);
     }
 

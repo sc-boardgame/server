@@ -40,6 +40,7 @@
 **/.idea/
 **/.DS_Store
 server/docs/
+server/charts/
 rulesEngine/docs/
 
 # Do NOT exclude .git in either tree: `generateBuildInfo` (P1 task 8) shells out to

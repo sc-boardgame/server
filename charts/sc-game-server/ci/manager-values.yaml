@@ -1,0 +1,61 @@
+# ═════════════════════════════════════════════════════════════════════════════════════════════
+# A TEST FIXTURE. Nothing installs this file — see ci/README.md.
+#
+# The manager does not use values files at all: it builds these values inline in TypeScript as
+# `spec.sources[0].helm.valuesObject` on a per-game Argo CD Application. This file MIRRORS that
+# output so CI can prove the chart renders it correctly, and it is only worth having as long as it
+# stays faithful to `buildValues` in
+# manager/server/lib/provisioner/argocd/application.ts — including what that function deliberately
+# LEAVES OUT.
+#
+# Notably absent, and absent on purpose:
+#   * image.tag  — the manager never sets it. The chart falls back to .Chart.AppVersion, which CI
+#                  stamps with the image built alongside the chart, so a released chart already
+#                  names its image and the two cannot disagree. A fixture that pinned a tag would
+#                  test a path the manager never takes and skip the one it relies on.
+#   * imagePullSecrets, probes, resources, securityContext, terminationGracePeriodSeconds —
+#                  all defaulted by the chart. Their absence here is what proves the defaults work.
+# ═════════════════════════════════════════════════════════════════════════════════════════════
+game:
+  id: "9f3c1a2b-4d5e-6f70-8192-a3b4c5d6e7f8"
+  players:
+    - player1
+    - player2
+    - player3
+  # A string all the way down: a real int64 near the top of the range does not survive YAML's
+  # float handling, and a truncated seed is a game that does not replay.
+  seed: "4242"
+  ruleset:
+    broodWar: false
+    variants: []
+
+route:
+  enabled: true
+  host: game-9f3c1a2b.apps.example.com
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+
+cors:
+  enabled: true
+  # Each game trusts the shared ui-browser origin, plus the manager's own so a browser-side
+  # diagnostic call is possible. The manager's status polling is server-to-server and needs none.
+  allowedOrigins:
+    - https://play.apps.example.com
+    - https://manager.apps.example.com
+
+tokens:
+  # Created by the manager BEFORE the Application exists (contracts.md §4, ordering).
+  existingSecret: game-9f3c1a2b-tokens
+
+database:
+  enabled: true
+  host: games-db-rw.sc-games.svc
+  port: 5432
+  name: scboardgame
+  existingSecret: games-db-app
+  # Containers validate; they never migrate.
+  migrate: false
+
+podSecurityContext:
+  runAsNonRoot: true

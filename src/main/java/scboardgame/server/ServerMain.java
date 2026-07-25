@@ -9,15 +9,18 @@ import engine.state.GameState;
 import engine.state.PlayerId;
 import engine.state.Ruleset;
 import io.javalin.Javalin;
+import io.javalin.config.JavalinConfig;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import org.pcollections.TreePVector;
 import scboardgame.server.auth.InMemorySeats;
+import scboardgame.server.auth.InjectedSeats;
 import scboardgame.server.auth.Seats;
 import scboardgame.server.bootstrap.AdminHandlers;
 import scboardgame.server.bootstrap.Bootstrap;
+import scboardgame.server.bootstrap.GameConfig;
 import scboardgame.server.host.GameHost;
 import scboardgame.server.host.GameHostRegistry;
 import scboardgame.server.host.InMemoryJournal;
@@ -102,6 +105,13 @@ public final class ServerMain {
 
     private static final SecureRandom ADMIN_TOKEN_RANDOM = new SecureRandom();
 
+    /**
+     * How long a browser may cache a {@code /api/*} preflight. Ten minutes: long enough that the
+     * command endpoint is not preflighted on every move, short enough that changing a release's
+     * allowed origins takes effect within a coffee break rather than a browser restart.
+     */
+    private static final int CORS_PREFLIGHT_MAX_AGE_SECONDS = 600;
+
     private ServerMain() {
     }
 
@@ -112,9 +122,30 @@ public final class ServerMain {
 
         System.out.println("sc-board-game-server: listening on port " + running.port());
         System.out.println("game id: " + running.gameId());
+        printSeatTokens(running);
+        System.out.println("admin token (" + AdminHandlers.ADMIN_TOKEN_HEADER + "): " + running.adminToken());
+    }
+
+    /**
+     * Prints one seat token per line — <b>unless the tokens were injected</b>.
+     *
+     * <p>When a manager supplied the tokens ({@code SCBG_SEAT_TOKENS}) it already holds them, has no
+     * mechanism for scraping this stream, and container logs are the wrong place for a bearer
+     * credential that authorizes a whole seat (contracts.md §2.2). Printing them there would put
+     * every player's credential into whatever aggregates the cluster's logs, permanently, for no
+     * reader who needs it.
+     *
+     * <p>Tokens the server minted itself still print, because stdout is the <em>only</em> channel
+     * the {@code ./gradlew run} and {@code docker compose} flows have for getting them to a human.
+     */
+    private static void printSeatTokens(Running running) {
+        if (running.seatTokensInjected()) {
+            System.out.println("seat tokens: injected via " + GameConfig.SEAT_TOKENS
+                    + " — not printed (the caller that supplied them already has them)");
+            return;
+        }
         running.seats().tokensByPlayer().forEach((player, token) ->
                 System.out.println("seat token for \"" + player.leader() + "\": " + token));
-        System.out.println("admin token (" + AdminHandlers.ADMIN_TOKEN_HEADER + "): " + running.adminToken());
     }
 
     /**
@@ -124,7 +155,8 @@ public final class ServerMain {
      *                 MEMORY}/{@code FILE} mode — where no pool was ever opened. Held only so
      *                 {@link #stop()} can close it; nothing else should reach for it.
      */
-    public record Running(Javalin app, GameHostRegistry registry, String adminToken, Database database) {
+    public record Running(Javalin app, GameHostRegistry registry, String adminToken, Database database,
+                          boolean seatTokensInjected) {
 
         /** The actual bound port — meaningful even when {@code start} was called with {@code 0}. */
         public int port() {
@@ -189,7 +221,17 @@ public final class ServerMain {
      * capacity instead of waiting on genuine socket backpressure.
      */
     public static Running start(int port, long seed, int sseSubscriberCapacity) {
-        return start(port, seed, sseSubscriberCapacity, PersistenceConfig.fromEnvironment());
+        return start(port, seed, sseSubscriberCapacity,
+                PersistenceConfig.fromEnvironment(), GameConfig.fromEnvironment());
+    }
+
+    /**
+     * As {@link #start(int, long, int, PersistenceConfig, GameConfig)} with the game configuration
+     * read from the environment — kept so the many existing callers that only ever varied
+     * persistence do not have to name a {@link GameConfig} they do not care about.
+     */
+    public static Running start(int port, long seed, int sseSubscriberCapacity, PersistenceConfig config) {
+        return start(port, seed, sseSubscriberCapacity, config, GameConfig.fromEnvironment());
     }
 
     /**
@@ -203,25 +245,49 @@ public final class ServerMain {
      * persistence class touched at all. Every pre-existing test goes through it, and {@code
      * MemoryModeUnchangedTest} asserts it rather than leaving it to inspection.
      */
-    public static Running start(int port, long seed, int sseSubscriberCapacity, PersistenceConfig config) {
+    public static Running start(int port, long seed, int sseSubscriberCapacity,
+                                PersistenceConfig config, GameConfig game) {
         Catalog catalog = CatalogFixtures.m1Stub();
         return switch (config.mode()) {
             // FILE shares MEMORY's wiring here: S6's DurableJournal is selected by the caller that
             // constructs a GameHost directly, never by ServerMain, and P2 deliberately does not
             // change that. Both are exactly today's behavior.
-            case MEMORY, FILE -> startInMemory(port, seed, sseSubscriberCapacity, catalog);
-            case POSTGRES -> startWithPostgres(port, seed, sseSubscriberCapacity, catalog, config);
+            case MEMORY, FILE -> startInMemory(port, seed, sseSubscriberCapacity, catalog, game);
+            case POSTGRES -> startWithPostgres(port, seed, sseSubscriberCapacity, catalog, config, game);
         };
     }
 
-    /** Today's behavior, unchanged and untouched by P2. */
-    private static Running startInMemory(int port, long seed, int sseSubscriberCapacity, Catalog catalog) {
-        Bootstrap.Provisioned provisioned = Bootstrap.twoPlayerBaseGame(seed);
+    /**
+     * Today's behavior when {@code game} carries no overrides — byte-for-byte, which {@code
+     * MemoryModeUnchangedTest} asserts. With overrides it provisions the configured roster instead,
+     * so a container can serve a real game without a database at all (useful for a smoke test, and
+     * the path the chart's {@code database.enabled=false} renders).
+     */
+    private static Running startInMemory(int port, long seed, int sseSubscriberCapacity,
+                                         Catalog catalog, GameConfig game) {
+        Bootstrap.Provisioned provisioned = provision(game, seed);
         Journal journal = new InMemoryJournal(
                 new Journal.Seed(TreePVector.from(provisioned.seats()), provisioned.ruleset(), provisioned.seed()));
         GameHost host = new GameHost(catalog, provisioned.state(), journal);
         return wire(port, sseSubscriberCapacity, catalog, host,
-                provisioned.seats(), provisioned.ruleset(), UUID.randomUUID().toString(), null);
+                provisioned.seats(), provisioned.ruleset(), UUID.randomUUID().toString(), null, game);
+    }
+
+    /**
+     * The one place "did the environment name a game?" is answered, so the in-memory and Postgres
+     * paths cannot drift into two different notions of what a configured game is.
+     *
+     * @param fallbackSeed used only when no seed was configured — {@code System.nanoTime()} from
+     *                     {@code main}, or a fixed value from a test that wants determinism.
+     */
+    private static Bootstrap.Provisioned provision(GameConfig game, long fallbackSeed) {
+        if (!game.hasGameOverrides()) {
+            return Bootstrap.twoPlayerBaseGame(fallbackSeed);
+        }
+        return Bootstrap.fromConfig(
+                game.players().orElseThrow(),
+                game.ruleset().orElseThrow(),
+                game.seed().orElse(fallbackSeed));
     }
 
     /**
@@ -247,7 +313,7 @@ public final class ServerMain {
      * state (plan.md P2 task 5).
      */
     private static Running startWithPostgres(int port, long seed, int sseSubscriberCapacity,
-                                             Catalog catalog, PersistenceConfig config) {
+                                             Catalog catalog, PersistenceConfig config, GameConfig game) {
         Database db = Database.open(config);
         try {
             GameRegistry registry = new GameRegistry(db);
@@ -257,8 +323,20 @@ public final class ServerMain {
             Bootstrap.Provisioned fresh = null;
             if (config.gameId().isPresent()) {
                 gameId = config.gameId().get();
+                // CREATE-OR-RESUME. Before this existed, a present SCBG_GAME_ID meant "resume", and
+                // an id with no row meant `acquire` returned empty and the container refused to
+                // start — so a manager that generated an id and handed it to a fresh container got
+                // a server that would not boot. It now writes the row itself at that id, from its
+                // own configuration, which is the arrangement contracts.md §2.4 prefers precisely
+                // because it keeps the manager out of this schema.
+                if (registry.statusOf(gameId).isEmpty()) {
+                    fresh = provision(game, seed);
+                    Journal.Seed freshSeed = new Journal.Seed(
+                            TreePVector.from(fresh.seats()), fresh.ruleset(), fresh.seed());
+                    registry.create(gameId, freshSeed, CatalogExporter.CATALOG_SCHEMA_VERSION, BuildInfo.load());
+                }
             } else {
-                fresh = Bootstrap.twoPlayerBaseGame(seed);
+                fresh = provision(game, seed);
                 Journal.Seed freshSeed = new Journal.Seed(
                         TreePVector.from(fresh.seats()), fresh.ruleset(), fresh.seed());
                 gameId = registry.create(freshSeed, CatalogExporter.CATALOG_SCHEMA_VERSION, BuildInfo.load());
@@ -269,6 +347,12 @@ public final class ServerMain {
                             + registry.statusOf(gameId).orElse("<no such game>")
                             + ", and only PROVISIONING or ACTIVE games may be served. A container must "
                             + "never append past a finished game's final state."));
+
+            // The row wins on a resume — it is the game that actually exists, and the fold depends
+            // on its seat order. But a row that disagrees with this container's configuration means
+            // the manager and the database have drifted, and serving it anyway would hand players a
+            // roster nobody asked for while every dashboard reported success. Refuse instead.
+            requireConfigMatchesRow(gameId, game, lease, fresh != null);
 
             GameState initial;
             PostgresJournal journal;
@@ -286,7 +370,7 @@ public final class ServerMain {
 
             List<PlayerId> seats = List.copyOf(lease.seed().players());
             return wire(port, sseSubscriberCapacity, catalog, host,
-                    seats, lease.seed().ruleset(), gameId.toString(), db);
+                    seats, lease.seed().ruleset(), gameId.toString(), db, game);
         } catch (RuntimeException e) {
             // Never leave a pool open behind a startup that failed; and never start a server that
             // cannot persist — the caller sees a diagnosable failure instead.
@@ -304,8 +388,12 @@ public final class ServerMain {
      * @param db the pool to close on shutdown, or {@code null} in {@code MEMORY}/{@code FILE} mode
      */
     private static Running wire(int port, int sseSubscriberCapacity, Catalog catalog, GameHost host,
-                                List<PlayerId> players, Ruleset ruleset, String gameId, Database db) {
-        Seats seats = InMemorySeats.mint(players);
+                                List<PlayerId> players, Ruleset ruleset, String gameId, Database db,
+                                GameConfig game) {
+        boolean injected = game.seatTokens().isPresent();
+        Seats seats = injected
+                ? InjectedSeats.of(game.seatTokens().orElseThrow())
+                : InMemorySeats.mint(players);
         GameHostRegistry registry = new GameHostRegistry(
                 new GameHostRegistry.Session(host, seats, players, ruleset, gameId));
         String adminToken = resolveAdminToken(System.getenv(ADMIN_TOKEN_ENV));
@@ -314,6 +402,7 @@ public final class ServerMain {
         // reached only from inside `Javalin.create(config -> ...)` — not chained off the
         // `Javalin` instance itself as in the 5.x/6.x line.
         Javalin app = Javalin.create(config -> {
+            configureCors(config, game);
             new CommandHandler(registry).register(config.routes);
             new ReadHandlers(registry).register(config.routes);
             new ViewHandler(host, seats).register(config.routes);
@@ -323,7 +412,81 @@ public final class ServerMain {
         });
         app.start(port);
 
-        return new Running(app, registry, adminToken, db);
+        return new Running(app, registry, adminToken, db, injected);
+    }
+
+    /**
+     * Installs Javalin's bundled CORS plugin, scoped to {@code /api/*}, when — and only when —
+     * {@code SCBG_CORS_ALLOWED_ORIGINS} named at least one origin. Unset means the plugin is never
+     * registered at all, which is today's behavior exactly: no preflight answer, no CORS headers,
+     * nothing on the wire changes.
+     *
+     * <p>Three properties are deliberate rather than incidental (contracts.md §2.3):
+     *
+     * <ul>
+     *   <li><b>{@code /api/*}, not {@code *}.</b> {@code /admin/*} must never carry a CORS header:
+     *       the admin token provisions games and mints seats, and it has no business being usable
+     *       from a page the browser happened to load. The path is the whole reason this uses a
+     *       scoped rule rather than the plugin's default.
+     *   <li><b>Explicit hosts, never {@code anyHost()}.</b> The API is credentialed by an {@code
+     *       Authorization} header, so a wildcard origin would let any page drive a leaked seat
+     *       token. {@link GameConfig} already rejects a literal {@code *} in the variable.
+     *   <li><b>{@code allowCredentials} stays false.</b> That flag is about <em>cookies</em>, which
+     *       this API does not use. Turning it on would buy nothing and would additionally forbid
+     *       several fallbacks; a cross-origin {@code Authorization} header works without it,
+     *       because it travels as an ordinary request header cleared by the preflight.
+     * </ul>
+     *
+     * <p>The SSE feed at {@code /api/events} is inside the scoped path on purpose. It is the
+     * endpoint most likely to be forgotten, and when it is missed the symptom is not an error —
+     * the stream simply never starts.
+     */
+    private static void configureCors(JavalinConfig config, GameConfig game) {
+        if (!game.corsEnabled()) {
+            return;
+        }
+        config.bundledPlugins.enableCors(cors -> cors.addRule(rule -> {
+            rule.path = "/api/*";
+            rule.allowCredentials = false;
+            game.corsAllowedOrigins().forEach(rule::allowHost);
+            // Both are read by the reconnect/resume path, and both are non-simple headers a
+            // cross-origin reader cannot see unless they are exposed explicitly.
+            rule.exposeHeader("Last-Event-ID");
+            rule.exposeHeader("Content-Type");
+            rule.maxAge = CORS_PREFLIGHT_MAX_AGE_SECONDS;
+        }));
+    }
+
+    /**
+     * Fails startup when the {@code game} row disagrees with this container's configuration.
+     *
+     * <p>Skipped when this container just created the row ({@code justCreated}), because it wrote
+     * the row from that very configuration — comparing them would only be able to catch a bug in
+     * the round trip, and the encode/decode path already has its own tests.
+     *
+     * <p>On a genuine resume the row is authoritative: seat order is load-bearing for the fold, so
+     * the container serves what the row says regardless. The check exists because serving it
+     * <em>silently</em> is the problem — a manager that thinks game X has four seats while the row
+     * says two will hand out two seat tokens that 401 and two that work, and nothing in the system
+     * will say why.
+     */
+    private static void requireConfigMatchesRow(UUID gameId, GameConfig game,
+                                                GameRegistry.Lease lease, boolean justCreated) {
+        if (justCreated || !game.hasGameOverrides()) {
+            return;
+        }
+        List<PlayerId> configured = game.players().orElseThrow();
+        List<PlayerId> stored = List.copyOf(lease.seed().players());
+        if (configured.equals(stored)) {
+            return;
+        }
+        throw new IllegalStateException(
+                "refusing to start: game " + gameId + " already exists with a different roster. "
+                        + GameConfig.PLAYERS + " says " + configured.stream().map(PlayerId::leader).toList()
+                        + " but the game row says " + stored.stream().map(PlayerId::leader).toList()
+                        + ". The row is what the journal was folded against, so it cannot be "
+                        + "overridden; either point SCBG_GAME_ID at the right game or fix the "
+                        + "configuration that produced this roster.");
     }
 
     /**

@@ -1,0 +1,20 @@
+# Patterns to ignore when packaging the chart.
+.DS_Store
+.git/
+.gitignore
+*.tmproj
+*.swp
+*.bak
+*.orig
+.idea/
+.vscode/
+
+# Test scaffolding. Both directories exist to gate the chart in CI and have no role at install
+# time, so neither travels inside the published artifact.
+#
+# `ci/` is excluded deliberately, and the reason is worth stating: a values file shipped inside a
+# chart reads like a values file you are meant to use. These are fixtures — the manager builds its
+# values inline as `valuesObject` on an Argo CD Application and never reads a file — and leaving
+# them in the artifact invites exactly that misreading.
+tests/
+ci/
