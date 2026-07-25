@@ -175,7 +175,7 @@ The engine ships typed Java values with **no wire format**; the server owns the 
 - **Everything else** — outbound events, rejections, and nested sealed unions (`Upgrade`,
   `ResourceCardId`) — use **`@kind`** = the variant's simple name.
 
-The 40 valid inbound `@type` values are exactly the `Command` variant names from the
+The 48 valid inbound `@type` values are exactly the `Command` variant names from the
 [engine reference §3](../../rulesEngine/docs/api-reference.md#3-commands-client--engine-input):
 `ChooseFaction`, `PlacePlanet`, `PlaceBase`, `DeclineBasePlacement`, `PlaceZAxisRoute`,
 `PlaceStartingForces`, `PlaceOrder`, `RevealOrder`, `ExecuteOrder`, `TakeEventCardOption`,
@@ -185,7 +185,17 @@ The 40 valid inbound `@type` values are exactly the `Command` variant names from
 `DiscardCombatCards`, `PairSkirmish`, `UnpairSkirmish`, `ConfirmArrangement`, `AssignSupport`,
 `UnassignSupport`, `ConfirmSupport`, `PlaceStandardCard`, `PlaceReinforcementCard`,
 `PlaceCombatCardFromDeck`, `UnplaceCombatCard`, `ConfirmCardPlacement`, `ResolveSkirmish`,
-`ChooseSkirmishTarget`, `Retreat`.
+`ChooseSkirmishTarget`, `Retreat`, `UseStartOfBattleAbility`, `UseConsume`,
+`PassStartOfBattleAbilities`, `ChooseEndOfDestroyUnitsCasualty`, `WithdrawCloakedUnit`,
+`DeclineCloakWithdrawal`, `UseRecall`, `ChooseSplashCasualty` (the last eight are engine M9's
+combat-ability commands: Step 2 start-of-battle abilities, Cloaking's withdraw-or-decline choice,
+Recall, and the Step 7/8 forced-casualty choices — see
+[engine reference §3.6](../../rulesEngine/docs/api-reference.md#36-combat--while-a-battleframe-is-open-btl-bg-cbt-bg-gvf-bg-key-bg)).
+
+> Engine M10.1 added a trailing `destroys` field (`Set<UnitId>`, a tech-required unit's build-time
+> destroy cost) to `BuildUnit` — `{"@type":"BuildUnit","player":...,"order":...,"unit":...,
+> "areaIndex":...,"payment":[...],"destroys":[...]}` — encoded/decoded generically like any other
+> `Set` (§4 value encoding rules below); no new command variant, so the count above stays 48.
 
 ### Value encoding rules
 
@@ -239,6 +249,11 @@ data: {"apiVersion":1,"seq":7,"event":{"@kind":"OrderPlaced","owner":"player1","
 
 Every rejection carries a `rule` component (a `RuleId` enum `name()`); see the
 [engine reference §4](../../rulesEngine/docs/api-reference.md#4-rejections-why-a-command-was-refused).
+The `Rejection` surface is 96 variants as of engine M10.1 (up from 94 at engine M9), the two new
+ones being `BuildingLevelSkipped` (`{"track":...,"currentLevel":...,"attemptedLevel":...,"rule":...}`)
+and `InvalidTechRequiredUnitDestroyCost` (`{"requiredType":...,"requiredCount":...,"rule":...}`), both
+tied to `BuildUnit`'s new `destroys` field above — encoded/decoded with no new codec code, same as
+every other `Rejection`.
 
 ### Redaction boundary
 

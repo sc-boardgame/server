@@ -82,7 +82,7 @@ class CommandCodecRoundTripTest {
         // Build.
         assertRoundTrips(new Command.BuildWorkers(PLAYER, ORDER, 3, PAYMENT));
         assertRoundTrips(new Command.BuildTransport(PLAYER, ORDER, ROUTE, PAYMENT));
-        assertRoundTrips(new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT));
+        assertRoundTrips(new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT, Set.of()));
         assertRoundTrips(new Command.BuildBase(PLAYER, ORDER, 2, PAYMENT));
         assertRoundTrips(new Command.PurchaseBuildingOrModule(PLAYER, ORDER,
                 new Command.PurchaseBuildingOrModule.Upgrade.Building(new BuildingDefId("terran_barracks")), PAYMENT));
@@ -120,6 +120,16 @@ class CommandCodecRoundTripTest {
         assertRoundTrips(new Command.Retreat(
                 PLAYER, ORDER, List.of(new UnitId(UNIT_DEF, 3), new UnitId(UNIT_DEF, 4)), Optional.of(ROUTE), 2));
         assertRoundTrips(new Command.Retreat(PLAYER, ORDER, List.of(new UnitId(UNIT_DEF, 3)), Optional.empty(), 1));
+        // Combat abilities (M9).
+        assertRoundTrips(new Command.UseStartOfBattleAbility(PLAYER, ORDER, new CardId(20), PAYMENT));
+        assertRoundTrips(new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.of(new UnitId(UNIT_DEF, 7))));
+        assertRoundTrips(new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.empty()));
+        assertRoundTrips(new Command.PassStartOfBattleAbilities(PLAYER, ORDER));
+        assertRoundTrips(new Command.ChooseEndOfDestroyUnitsCasualty(PLAYER, ORDER, 0, new UnitId(UNIT_DEF, 8)));
+        assertRoundTrips(new Command.WithdrawCloakedUnit(PLAYER, ORDER, 0, 3));
+        assertRoundTrips(new Command.DeclineCloakWithdrawal(PLAYER, ORDER, 0));
+        assertRoundTrips(new Command.UseRecall(PLAYER, ORDER, new UnitId(UNIT_DEF, 9), 2));
+        assertRoundTrips(new Command.ChooseSplashCasualty(PLAYER, ORDER, new UnitId(UNIT_DEF, 10)));
     }
 
     /**
@@ -146,6 +156,31 @@ class CommandCodecRoundTripTest {
         assertEquals(withoutRoute, CommandCodec.decode(withoutRouteJson));
     }
 
+    /**
+     * {@link Command.BuildUnit} (M10.1) gained a trailing {@code Set<UnitId> destroys} field for a
+     * tech-required unit's destroy cost. Unlike {@link Command.Retreat}'s {@code List<UnitId>}, a
+     * {@code Set} must round-trip <em>order-insensitively</em> — asserted here via {@code equals} on
+     * the decoded command — while still encoding as a plain JSON array, and an empty set must
+     * round-trip too (the common case: most builds destroy nothing).
+     */
+    @Test
+    void buildUnitDestroysSetRoundTripsOrderInsensitively() {
+        UnitId first = new UnitId(UNIT_DEF, 3);
+        UnitId second = new UnitId(UNIT_DEF, 4);
+        Command.BuildUnit withDestroys =
+                new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT, Set.of(first, second));
+        ObjectNode json = CommandCodec.encode(withDestroys);
+        assertTrue(json.get("destroys").isArray(), "a Set must encode as a JSON array");
+        assertEquals(2, json.get("destroys").size());
+        assertEquals(withDestroys, CommandCodec.decode(json), "a Set round-trips regardless of iteration order");
+
+        Command.BuildUnit noDestroys = new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT, Set.of());
+        ObjectNode noDestroysJson = CommandCodec.encode(noDestroys);
+        assertTrue(noDestroysJson.get("destroys").isArray(), "an empty Set must still encode as a JSON array");
+        assertEquals(0, noDestroysJson.get("destroys").size());
+        assertEquals(noDestroys, CommandCodec.decode(noDestroysJson));
+    }
+
     /** {@link Command.UnplaceCombatCard}'s {@code CombatCardSlot} field round-trips as an enum name. */
     @Test
     void unplaceCombatCardSlotEncodesAsEnumName() {
@@ -163,6 +198,39 @@ class CommandCodecRoundTripTest {
         assertTrue(json.get("payment").isArray(), "a Map must encode as an array of {key,value} entries");
         assertEquals(2, json.get("payment").size());
         assertTrue(json.get("payment").get(0).has("key") && json.get("payment").get(0).has("value"));
+    }
+
+    /**
+     * {@link Command.UseStartOfBattleAbility} (M9.5) combines a {@code CardId} scalar-id field
+     * ({@code ability}) with the same {@code Map<ResourceCardId, Integer>} payment shape {@code
+     * BuildWorkers}/{@code PurchaseBuildingOrModule} already exercise — both decode through the
+     * fully generic {@link IdCodec} reconstructor with no new code, which this pins explicitly.
+     */
+    @Test
+    void useStartOfBattleAbilityEncodesAbilityIdAndPaymentMap() {
+        Command.UseStartOfBattleAbility command =
+                new Command.UseStartOfBattleAbility(PLAYER, ORDER, new CardId(20), PAYMENT);
+        ObjectNode json = CommandCodec.encode(command);
+        assertEquals(20, json.get("ability").intValue(), "CardId is a scalar-unwrap id");
+        assertTrue(json.get("payment").isArray(), "a Map must encode as an array of {key,value} entries");
+        assertEquals(2, json.get("payment").size());
+        assertEquals(command, CommandCodec.decode(json));
+    }
+
+    /** {@link Command.UseConsume}'s {@code Optional<UnitId>} field round-trips both present and empty. */
+    @Test
+    void useConsumeOptionalUnitToDestroyRoundTrips() {
+        Command.UseConsume withUnit =
+                new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.of(new UnitId(UNIT_DEF, 7)));
+        ObjectNode withUnitJson = CommandCodec.encode(withUnit);
+        assertTrue(withUnitJson.get("unitToDestroy").isObject(), "a present composite-id Optional encodes as an object");
+        assertEquals(withUnit, CommandCodec.decode(withUnitJson));
+
+        Command.UseConsume withoutUnit = new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.empty());
+        ObjectNode withoutUnitJson = CommandCodec.encode(withoutUnit);
+        assertTrue(withoutUnitJson.get("unitToDestroy").isNull(),
+                "an empty Optional must encode as present-but-null, never omitted");
+        assertEquals(withoutUnit, CommandCodec.decode(withoutUnitJson));
     }
 
     @Test
