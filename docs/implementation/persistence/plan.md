@@ -1,294 +1,223 @@
-# Persistence to PostgreSQL — Implementation Plan
+# Persisting games to PostgreSQL — Implementation Plan
 
-This document is the **index and build order** for moving the server's durable game record from
-S6's local JSONL file ([`DurableJournal`](../../../src/main/java/scboardgame/server/host/DurableJournal.java))
-to a **central PostgreSQL database**, and for extending it from "enough to restart one process" to
-"enough to replay an entire finished game later."
+**Goal:** every game the server plays is durably saved in a central PostgreSQL database — the
+command log, the events those commands emitted, and the metadata needed to make sense of them
+later — and the server ships as a container with a Compose setup that stands the whole thing up.
 
-It mirrors the discipline of [`../plan.md`](../plan.md): walking-skeleton-first, each phase ends
-with a clear exit criterion, the risky bets proven before the easy surface area is filled in, and
-**each phase has its own executable document** under [`phases/`](phases/) detailed enough for a
-cold-start coding agent — file-by-file tasks, exact tests, and an exit checklist.
+Three phases, each detailed enough for a cold-start coding agent to execute:
 
-Read this file for the shape and sequencing, then open the phase file you're implementing. The
-shared DDL and wire formats live in [`schema.md`](schema.md) — every phase references it rather
-than restating it.
+| Phase | Title | Depends on | Goal |
+|-------|-------|-----------|------|
+| [P1](phases/p1-schema-and-config.md) | Schema, config, DB plumbing | S6 | Dependencies, `persistence` package, Flyway migration, connection pool, config. No behavior change. |
+| [P2](phases/p2-postgres-journal.md) | `PostgresJournal` | P1 | Commands + events persisted transactionally; writer hardened; container resume. |
+| [P3](phases/p3-containerization.md) | Dockerfile + Compose | P2 | `Dockerfile` for the server, `docker-compose.yml` for Postgres + server, ops config. |
 
-Section references of the form (ch. N) point into [`../../design/`](../../design/). References of
-the form (§N) point into [`../../architecture.md`](../../architecture.md).
+Section references of the form (ch. N) point into [`../../design/`](../../design/); (§N) points into
+[`../../architecture.md`](../../architecture.md).
 
 ---
 
-## 1. Why this exists: the deployment model changed
-
-S6 was designed for **one long-lived process, one game, one local file**. The target topology is
-now different, and it invalidates the file:
+## 1. The deployment model this targets
 
 > A **manager** starts game sessions on demand. Each session is a **containerized server instance**
 > holding a single game. Containers are **short-lived** and have no durable local disk.
 
-Three consequences drive everything below:
+Durability therefore lives outside the container, in a central database, and **container restart is
+the ordinary way a game continues** — not an exceptional recovery path.
 
-1. **Durability must leave the container.** A local file (and therefore SQLite, and therefore any
-   embedded store) is in the same failure domain as the writer. "Write locally, upload at the end"
-   is not a fallback — a mid-game crash would lose everything since the last upload, which is the
-   exact failure durability exists to prevent.
-2. **Container restart is the primary recovery path, not an edge case.** S6's fold-on-load was
-   built as restart *insurance*; it is now the normal way a game continues.
-3. **The commit path now crosses a network.** That is fine for latency (see §3) but it changes the
-   *failure* characteristics of `GameHost`'s writer, and it surfaces two defects that are
-   effectively dormant under local-fsync. Both are fixed in P1 (§4).
+## 2. What gets stored
 
-## 2. Why this is more than a driver swap: replay ≠ re-derivation
-
-S6 stores **commands only**; events are re-derived by replaying through `Engine.reduce`. That is
-correct for *re-derivation* — folding a log through the **fixed** engine to obtain corrected state,
-exactly what the engine's [`architecture.md §7`](../../../../rulesEngine/docs/architecture.md)
-argues for. It is **not sufficient for replay**, and the difference is the reason this plan has
-more than one phase:
-
-| | Needs | Survives an engine change? |
-|---|---|---|
-| **Re-derive** — fold the log through the *current* engine for corrected state | commands | **No, by design** |
-| **Reproduce** — show what actually happened, as it happened | recorded events | **Yes**, needs no engine at all |
-
-`DurableJournal.fullFold` **throws** when a recorded command is refused by the current reducer. For
-this codebase that is not hypothetical — from the engine's own milestone log: M7.3's battle stub
-(`Event.BattleStarted`/`BattleStubResolved`) was deleted wholesale at M8.2/M8.6;
-`Event.BattleShortCircuited` was deleted at M8.6; `Command.BuildUnit` gained a `destroys` field at
-M10.1; `OrderType.MOBILIZE` went from a no-op to requiring `PassMobilizeStep` at M7.1. Every one of
-those makes a journal written the week before unreplayable, and M11–M13 are still ahead.
-
-So the durable record grows a second, clearly-subordinate layer:
+Three layers, with a strict hierarchy:
 
 ```
-game            metadata + the re-foldable seed {players, ruleset, seed} + version stamps
-  game_entry    the command log            — TRUTH     (state is only ever rebuilt from this)
-  game_event    the emitted events         — DERIVED   (archival; never used to rebuild state)
-  game_snapshot a serialized GameState     — CACHE     (may be absent, stale, or deleted)
+game          metadata + the re-foldable seed {players, ruleset, seed} + version stamps
+  game_entry  the command log     — TRUTH     (state is only ever rebuilt from this)
+  game_event  the emitted events  — DERIVED   (archival record of what actually happened)
 ```
 
-**The rule that must survive every phase:** on load, state is rebuilt **only** by folding
-`game_entry` commands through `Engine.reduce`. `game_event` is an archival/observability artifact
-and a replay source; it is never an input to state reconstruction. `game_snapshot` can only ever
-save work, never change the answer, and never fail a load (ch. 6's invariant, carried over intact).
+**The rule that holds in every phase:** on load, state is rebuilt **only** by folding `game_entry`
+commands through `Engine.reduce`.
 
-## 3. Why PostgreSQL, and why not the alternatives
+Events are stored because commands alone do not preserve a game. `DurableJournal.fullFold` throws
+when a recorded command is refused by the current reducer, and this engine reshapes its command set
+at nearly every milestone — M7.3's battle stub (`Event.BattleStarted`/`BattleStubResolved`) was
+deleted wholesale at M8.2/M8.6, `Event.BattleShortCircuited` at M8.6, `Command.BuildUnit` gained a
+`destroys` field at M10.1, `OrderType.MOBILIZE` went from a no-op to requiring `PassMobilizeStep` at
+M7.1. Each of those makes a journal written the week before unfoldable, and M11–M13 are still
+ahead. The stored events are what keep a game from today readable in a year.
 
-**Workload shape.** A full game is ~500–3000 commands, ~1–3 MB with events. The rate is human
-board-game speed — one command every few seconds, peak maybe a few per second. There is **exactly
-one writer per game**, guaranteed by `GameHost`'s single-threaded executor (ch. 2). Reads are
-sequential full scans (recovery), seq range scans (backfill), and whole-game reads (replay).
+## 3. Why PostgreSQL fits
 
-**Latency.** A Postgres commit with `synchronous_commit=on` on the same cluster is ~1–5 ms —
-comparable to or better than the local `FileDescriptor.sync()` in `DurableJournal.writeLineAndFsync`
-today. `GameHost.submit` blocks on this, so it is on the HTTP response path; at board-game command
-rates it is irrelevant.
+**Workload.** A full game is ~500–3000 commands, ~1–3 MB with events. The rate is human board-game
+speed. There is **exactly one writer per game**, guaranteed by `GameHost`'s single-threaded executor
+(ch. 2). Reads are sequential scans on restart.
 
-**What Postgres buys beyond durability:** cross-game queries for the manager and for replay
-listing, transactional multi-table writes (entry + events + `last_seq` in one commit), `jsonb`
-indexing over the command/event corpus, one backup/PITR story, and one stateful service for both
-the game journals and the manager's own session registry.
+**Latency.** A commit with `synchronous_commit=on` on the same network is ~1–5 ms — comparable to
+or better than the local `FileDescriptor.sync()` in `DurableJournal.writeLineAndFsync` today.
+`GameHost.submit` blocks on it, so it sits on the HTTP response path; at these rates that is
+irrelevant.
 
-Rejected, with reasons:
+**Ownership split.** The manager creates the `game` row; the container writes
+`game_entry`/`game_event` directly.
 
-| Option | Why not |
-|---|---|
-| **SQLite / any embedded store** | Same failure domain as an ephemeral container. Requires a per-session PVC to survive, which provisions in seconds, pins the pod to a node, and is heavy ops for a ~2 MB artifact. |
-| **Object storage (S3/MinIO) as the live log** | No append. One object per command = thousands of tiny PUTs at ~50–100 ms each; buffering forfeits per-commit durability; multipart has a 5 MB minimum part size. Correct for *sealed archives* (§7), wrong for the hot path. |
-| **Kafka / NATS JetStream** | JetStream is a defensible fit (durable per-game stream, replay by sequence), but you would still need a relational store for metadata queries, and the transport half is unused — SSE fan-out already happens inside the game process. Postgres does both jobs with one dependency. |
-| **Routing writes through the manager** | Makes the manager a per-command bottleneck and a SPOF. The split is: **manager creates the `game` row; the container appends `game_entry`/`game_event` directly.** |
+## 4. Hurdles
 
-## 4. Hurdles, and which phase clears each
-
-Called out explicitly because a plan that ignores these ships a correctness bug.
+The four things that make this more than a driver swap, plus one for deployment.
 
 1. **`nextSeq` is burned before the append can fail.** `GameHost.java:184-185` does
    `nextSeq.getAndAdd(events.size())` *before* `journal.append(...)`. With a local fsync, append
-   effectively never fails, so this is dormant. Put a network round-trip in that slot and transient
-   failures become routine — each one permanently burns a seq range, breaking the gap-free total
-   order that `GameHostConcurrencyTest` asserts and that SSE resume (ch. 5) depends on.
-   → **P1.**
+   effectively never fails, so this is dormant. With a network round trip, every transient failure
+   permanently burns a seq range — a gap in the total order that `GameHostConcurrencyTest` asserts
+   against and that SSE resume (ch. 5) depends on. → **P2.**
 
 2. **An ambiguous commit is indistinguishable from a lost one.** A network failure *during* commit
-   may or may not have persisted the row. A naive retry double-appends; a naive rollback of
-   `nextSeq` re-uses a seq that is already durable. **Mitigation:** make `append` internally
-   idempotent (`PRIMARY KEY (game_id, first_seq)` + `ON CONFLICT DO NOTHING` + compare the stored
-   command), so it resolves to a *definitive* committed/not-committed before returning.
-   → **P1.**
+   may or may not have persisted the row. A naive retry double-appends; a naive rollback re-uses a
+   seq that is already durable. **Mitigation:** make `append` internally idempotent — `PRIMARY KEY
+   (game_id, first_seq)` + `ON CONFLICT DO NOTHING` + compare the stored command — so it always
+   resolves to a *definitive* committed/not-committed before returning. → **P2.**
 
-3. **Split-brain between two containers for the same game.** With a manager restarting containers,
-   the manager can decide a container died when it had not; two instances then both append.
-   **Mitigation:** the same primary key already turns the second writer's insert into a *failure*
-   rather than corruption; an explicit `game.epoch` lease, bumped on container start and checked on
-   every append, converts it into a clean, immediate, diagnosable error. This risk does not exist
-   in the one-process-forever topology, so nothing in the current docs covers it.
-   → **P3** (the column and the append-side check land in **P1** so the write path never has to
-   change again).
+3. **Two containers can write one game.** A manager can decide a container died when it had not.
+   The primary key already turns the second writer's insert into a failure rather than corruption;
+   an `epoch` column bumped on start and checked on every append turns it into a clean, immediate
+   error — one column, one `WHERE` clause. → **P2.**
 
-4. **The in-memory entry list is unbounded.** Ch. 6's own "Known limits" — `entriesFrom` scans a
-   list that grows with game length. A restart-heavy topology makes this worse, not better.
-   **Mitigation:** bound it to the ch. 5 retention window (already a documented tuning knob, whose
-   overflow behavior — `bootstrap-required` — is already implemented). *Not* a DB range query: see
-   hurdle 5.
-   → **P2.**
+4. **`OutboundJson` has never serialized a raw `Event`.** The drift alarm (`CodecContractTest`)
+   covers `Command`, `RedactedEvent` and `Rejection` — **verified: not `Event`**. P2 stores raw
+   events, so the alarm must be extended first, or a future engine event carrying an unknown id
+   shape becomes a *runtime* write failure mid-game instead of a build failure. → **P2, first task.**
 
-5. **There is no inbound `Event` decoder, and building one is a 70-variant project.** `CommandCodec`
-   is symmetric; `OutboundJson` is **encode-only**. So stored event JSON cannot be turned back into
-   typed `Event`s, which means SSE backfill (which needs typed events for
-   `EventRedactor.redact`) **cannot** be served from the DB. **Mitigation:** two scope decisions —
-   backfill stays in-memory but bounded (hurdle 4), and **replay is full-information and scoped to
-   completed games** (§6, decision 5). Neither needs a decoder.
-   → **P2, P4.**
+5. **The server cannot be built from `server/` alone.** `settings.gradle.kts` uses
+   `includeBuild(rulesEngine)`, located by an upward directory search. A Docker build whose context
+   is `server/` fails at configuration time with "rulesEngine not found in any ancestor". The build
+   context must be the **parent** directory containing both checkouts. → **P3**, where it is spelled
+   out in full.
 
-6. **`OutboundJson` has never been asked to serialize a raw `Event`.** The drift alarm
-   (`CodecContractTest`) covers `RedactedEvent`, `Rejection`, and `PlayerView` — not `Event`. P2
-   stores raw events, so the alarm must be extended, or a future engine event carrying an unknown
-   id shape becomes a *runtime* persistence failure mid-game.
-   → **P2.**
+## 5. The manager contract
 
-7. **Raw events are full-information.** The archive contains every hidden hand. The
-   redact-before-serialize rule (§4.1, ch. 3) must be extended to cover the new read paths, and
-   enforced structurally rather than by convention.
-   → **P2** (the ban), **P4** (the read API that honors it).
+What P1–P2 deliver, stated so a manager can be written against it in parallel.
 
-8. **Migrations run from N racing containers.** Flyway takes an advisory lock so it is safe, but
-   it is still the wrong place for schema authority. **Mitigation:** the manager (or an init job)
-   owns `migrate`; game containers only `validate` and fail fast on mismatch.
-   → **P0.**
+**Provisioning:**
+1. Manager `INSERT`s a `game` row: `id`, `players`, `ruleset`, `seed`, version stamps,
+   `status = 'PROVISIONING'`.
+2. Manager starts a container with `SCBG_GAME_ID=<id>` plus the DB connection variables.
+3. Container bumps `epoch`, folds any existing `game_entry` rows, sets `status = 'ACTIVE'`, serves.
 
-9. **A hung database must not wedge the writer thread forever.** `GameHost.submit` blocks on the
-   writer; a JDBC call with no timeout blocks indefinitely and takes the whole game with it.
-   **Mitigation:** connection + socket + `statement_timeout` settings, a bounded retry policy, and
-   a definitive typed failure that rejects the command rather than accepting-and-losing it.
-   → **P0** (config), **P1** (policy).
+**Resume after a container dies:** identical — start a new container with the same `SCBG_GAME_ID`.
+The epoch bump fences the old one out if it is somehow still alive.
 
-## 5. Explicitly out of scope
+**Completion:** the container sets `status = 'COMPLETED'` and `ended_at` when the game reaches
+`Frame.GameOverFrame`.
 
-- **Per-game catalogs.** The eventual model is that core settings — and therefore the `Catalog` —
-  may vary per game. **This plan does not build that.** It builds the *seam*: every game row
-  carries `catalog_schema_version` and a `catalog_hash`, and the catalog is content-addressed in
-  its own table. Today all games reference the single built-in catalog and the hash is computed
-  from it at startup. What is deliberately **not** built: a catalog *importer*
-  (`CatalogExporter` is export-only — there is no `fromJson`), or any mechanism for a container to
-  be handed a different catalog. When that lands, it changes what fills `catalog_hash`; it does
-  not change any table or any write path.
-- **The manager itself.** This plan defines the contract a manager writes against (§7) and nothing
-  more.
-- **Rolling completed games out to object storage.** At ~2 MB/game, Postgres holds tens of
-  thousands without complaint. Revisit when the table is actually large; the `game` row is already
-  shaped to serve as the index if the body ever moves.
-- **Multi-tenancy, auth beyond the existing admin token, HA, read replicas.**
+**Standalone / dev:** with no `SCBG_GAME_ID`, the container provisions a fresh game itself and
+writes its own `game` row. This is what `docker compose up` does.
 
-## 6. Decisions, made up front
+## 6. Decisions
 
-Recorded here so no phase has to re-litigate them.
-
-1. **Commands are truth; events are derived; snapshots are cache.** State is rebuilt only by
-   folding commands. Never relax this (§2).
+1. **Commands are truth; events are derived.** State is rebuilt only by folding commands.
 2. **The `Journal` interface is the seam, unchanged.** `append`/`entriesFrom`/`size`/`seed` is
-   already the right abstraction — `PostgresJournal` is a new implementation behind it, not a
-   redesign. `InMemoryJournal` and `DurableJournal` both keep working.
-3. **Store the wire format, not a new one.** Commands via `CommandCodec.encode`, events via
-   `OutboundJson.encode`. One codec to maintain, already guarded by the drift alarm, and a stored
-   record is directly consumable by the existing client.
-4. **`jsonb`, not `text`.** Buys real queryability over the corpus ("every game where a Nuke was
-   played"). Caveat: `jsonb` normalizes key order and drops duplicate keys, so it is not a
-   byte-for-byte round-trip. `CommandCodec.decode` does not care about key order, so nothing
-   breaks; if a tamper-evident hash chain over the log is ever wanted, add a `content_hash`
-   column rather than switching to `text`.
-5. **Replay is full-information and scoped to completed games.** Live observation is the redacted
-   path (`GET /api/view` + SSE), unchanged. Replay of a *finished* game needs no redaction —
-   everything is revealed at game end anyway — and this is what avoids building a 70-variant
-   inbound event decoder (hurdle 5). **Documented upgrade path** if redacted mid-game replay is
-   ever needed: store one pre-redacted event JSON per seat alongside the raw one (N× storage,
-   trivial at 2–6 players, zero decode). Do not build it speculatively.
-6. **In-memory persistence stays the default.** `SCBG_PERSISTENCE=memory` is the default so all
-   existing tests and the local dev loop are untouched. Postgres is opt-in by config. This is an
-   exit criterion on every phase, not a nicety.
-7. **All JDBC lives in one package** (`scboardgame.server.persistence`), enforced by an ArchUnit
-   rule in the same spirit as the existing facade ban. No handler, host, or codec class ever
-   touches a `Connection`.
+   already right — `PostgresJournal` is a new implementation behind it. `InMemoryJournal` and
+   `DurableJournal` keep working untouched.
+3. **Store the wire format.** Commands via `CommandCodec.encode`, events via `OutboundJson.encode`.
+   One codec to maintain, already guarded by the drift alarm.
+4. **`jsonb`, not `text`.** Queryable over the corpus. `jsonb` normalizes key order, so it is not a
+   byte-for-byte round-trip; `CommandCodec.decode` is order-insensitive, so nothing breaks.
+5. **In-memory persistence stays the default.** `SCBG_PERSISTENCE=memory` when unset, so the
+   existing suite and the local dev loop need no database. An exit criterion on every phase.
+6. **All JDBC lives in `scboardgame.server.persistence`**, ArchUnit-enforced in the same spirit as
+   the existing facade ban. No handler, host, or codec class touches a `Connection`.
+7. **Events are stored raw** (un-redacted). Redaction is per-viewer and happens on the way out
+   (ch. 3); the archive is the full record.
 
-## 7. The manager contract (what P0–P3 deliver)
+## 7. Schema
 
-Stated here so the manager can be built in parallel against a stable surface.
+One Flyway migration, `V1__initial_persistence.sql`, delivered in [P1](phases/p1-schema-and-config.md).
 
-**Provisioning a session:**
-1. Manager `INSERT`s a `game` row: `id`, `players`, `ruleset`, `seed`, `catalog_hash`,
-   version stamps, `status = 'PROVISIONING'`.
-2. Manager starts a container with `SCBG_GAME_ID=<id>` and the DB connection env vars.
-3. Container takes the epoch lease (`UPDATE game SET epoch = epoch + 1 ... RETURNING epoch`),
-   folds any existing `game_entry` rows, sets `status = 'ACTIVE'`, and starts serving.
+```sql
+CREATE TABLE game (
+    id                      uuid        PRIMARY KEY,
+    api_version             integer     NOT NULL,     -- OutboundJson.API_VERSION at write time
+    engine_version          text        NOT NULL,     -- build-injected; see P1 task 7
+    server_version          text        NOT NULL,
+    catalog_schema_version  integer     NOT NULL,     -- engine CATALOG_SCHEMA_VERSION
 
-**Resuming after a container dies:** identical — start a new container with the same
-`SCBG_GAME_ID`. The epoch bump fences the old one out if it is somehow still alive.
+    -- The re-foldable seed: GameState.newGame(players, ruleset, seed).
+    players                 jsonb       NOT NULL,     -- ["player1","player2"]
+    ruleset                 jsonb       NOT NULL,     -- RulesetCodec.encode
+    seed                    bigint      NOT NULL,
 
-**Detecting completion:** the container sets `status = 'COMPLETED'`, `ended_at`, and `outcome`
-when the game reaches `Frame.GameOverFrame`. The manager polls or watches for that and reaps.
+    epoch                   integer     NOT NULL DEFAULT 0,   -- fencing lease (hurdle 3)
+    status                  text        NOT NULL DEFAULT 'PROVISIONING',
+    last_seq                bigint      NOT NULL DEFAULT 0,
 
-**Reading a finished game:** the replay API (P4), or direct SQL against `game_entry`/`game_event`.
+    created_at              timestamptz NOT NULL DEFAULT now(),
+    started_at              timestamptz,
+    ended_at                timestamptz,
 
-## 8. Cross-cutting conventions (upheld in every phase)
+    CONSTRAINT game_status_valid
+        CHECK (status IN ('PROVISIONING', 'ACTIVE', 'COMPLETED', 'ABANDONED'))
+);
 
-Additions to [`../plan.md §4`](../plan.md#4-cross-cutting-conventions-upheld-on-every-milestone),
-which continues to apply in full.
+CREATE INDEX game_status_created_idx ON game (status, created_at DESC);
 
-- **Journal-as-truth.** No code path rebuilds `GameState` from `game_event` or from a snapshot
-  alone. Enforced by test, not convention.
-- **Redact before serialize, extended.** `game_event` holds raw, full-information events. No
-  `http/` or `stream/` handler may read it. The only reader is the P4 replay path, which serves
-  completed games only.
-- **One JDBC package.** ArchUnit-enforced (decision 7).
-- **Default off.** Every phase leaves `SCBG_PERSISTENCE=memory` working and the full existing
-  suite green without a database.
-- **Every schema change is a Flyway migration.** Never an ad-hoc `ALTER`. Migrations are
-  append-only and never edited after they have been applied anywhere.
-- **Timeouts on everything.** No JDBC call without a bounded timeout (hurdle 9).
+-- THE DURABLE TRUTH. One row per committed (command -> events) batch.
+-- The composite PK is simultaneously the idempotency key (hurdle 2) and the
+-- split-brain guard (hurdle 3).
+CREATE TABLE game_entry (
+    game_id       uuid        NOT NULL REFERENCES game (id) ON DELETE CASCADE,
+    first_seq     bigint      NOT NULL,
+    event_count   integer     NOT NULL,
+    actor         text,                               -- CommandActor.actorOf(command).leader()
+    command       jsonb       NOT NULL,               -- CommandCodec.encode(command)
+    epoch         integer     NOT NULL,
+    committed_at  timestamptz NOT NULL DEFAULT now(),
 
----
+    PRIMARY KEY (game_id, first_seq),
 
-## 9. Phases — the map
+    -- Encodes an assumption the existing code already makes: GameHost computes
+    -- lastSeq as `firstSeq + events.size() - 1`, and GameHost.resumeSeqFrom does the
+    -- same -- both wrong for a zero-event batch. If this ever fires it is a genuine
+    -- finding about the engine's "reduce always emits events" contract. Report it;
+    -- do not relax it.
+    CONSTRAINT game_entry_event_count_positive CHECK (event_count > 0),
+    CONSTRAINT game_entry_first_seq_positive   CHECK (first_seq > 0)
+);
 
-| Phase | Title | Critical path | Depends on | One-line goal |
-|-------|-------|:---:|-----------|---------------|
-| [P0](phases/p0-infrastructure.md) | Infrastructure, config, migrations | ● | S6 | Dependencies, `persistence` package + its ArchUnit ban, Flyway schema, Testcontainers harness, build-injected version stamps. No behavior change. |
-| [P1](phases/p1-journal-port.md) | `PostgresJournal` + writer hardening | ● | P0 | `Journal` backed by Postgres, idempotent fenced appends, the `nextSeq` rollback fix, container resume. Restart recovery proven against a real DB. |
-| [P2](phases/p2-event-archive.md) | Event archive + bounded backfill | ● | P1 | Persist raw events transactionally with their entry; extend the drift alarm to `Event`; bound the in-memory backfill list. Replay becomes *possible*. |
-| [P3](phases/p3-lifecycle-and-fencing.md) | Lifecycle, epoch lease, manager seam | | P1 | `game` row state machine, epoch lease on startup, completion detection, `ServerMain` resume-or-provision, health reporting. |
-| [P4](phases/p4-replay-api.md) | Replay read API + drift harness | | P2, P3 | Admin-gated replay endpoints over stored events, NDJSON export, and the re-fold-and-diff regression harness over the archived corpus. |
+-- DERIVED, archival. Raw (un-redacted) events, one row per seq.
+CREATE TABLE game_event (
+    game_id          uuid   NOT NULL,
+    seq              bigint NOT NULL,
+    entry_first_seq  bigint NOT NULL,
+    event            jsonb  NOT NULL,                 -- OutboundJson.encode(event)
 
-**P0→P1→P2 is the critical path** and must be built in order. P3 can be built in parallel with P2
-by a second agent (they touch disjoint files: P2 owns `PostgresJournal.append` + `codec`, P3 owns
-`ServerMain`/`bootstrap`/a new `GameRegistry`) — **except** that both must agree on the `game`
-columns, which is why the full DDL lands once in P0 and is never re-opened. P4 depends on both.
+    PRIMARY KEY (game_id, seq),
+    FOREIGN KEY (game_id, entry_first_seq)
+        REFERENCES game_entry (game_id, first_seq) ON DELETE CASCADE
+);
+```
 
-### Sequencing rationale
+Both primary keys are the range-scan indexes the read paths need. Migrations are append-only: once
+`V1` is applied anywhere, never edit it — add `V2`.
 
-- **P0 has no behavior change on purpose.** It lands the dependency, the package boundary, the
-  schema, and the test harness in one reviewable chunk. If the schema is wrong, that is far
-  cheaper to discover here than in P1.
-- **The full DDL lands in P0**, including columns P2/P3 need (`epoch`, `status`, `last_seq`,
-  `game_event`). Writing them in P0 means the parallel P2/P3 split has no shared file to fight
-  over, and no migration ever has to `ALTER` a table this plan itself created.
-- **P1 fixes the writer before anything depends on it.** Hurdles 1 and 2 are pre-existing latent
-  defects; putting a network call in that slot is what makes them fire. Do not defer them.
-- **P2 before P4** — there is nothing to replay until events are stored.
-- **P3 is not on the critical path** because P1's resume path already works when handed a
-  `gameId`; P3 is what makes it *automatic* and *safe against split-brain*.
+## 8. Configuration
 
----
+| Variable | Default | Meaning |
+|---|---|---|
+| `SCBG_PERSISTENCE` | `memory` | `memory` \| `file` \| `postgres`. Default keeps every existing test database-free. |
+| `SCBG_DB_URL` | — | `jdbc:postgresql://postgres:5432/scboardgame` |
+| `SCBG_DB_USER` / `SCBG_DB_PASSWORD` | — | Credentials. From env or a file, never a CLI arg. |
+| `SCBG_GAME_ID` | — | The `game.id` this container serves. Absent ⇒ provision a fresh game. |
+| `SCBG_DB_MIGRATE` | `false` | `true` runs Flyway `migrate`; `false` runs `validate` and fails fast. |
+| `SCBG_PORT` | `7070` | Listen port. |
+| `SCBG_ADMIN_TOKEN` | random | Admin token; today minted randomly and printed at startup. |
 
-## 10. Implementation status
+## 9. Implementation status
 
 | Phase | Status | Shipped |
 |-------|:---:|---------|
-| [P0](phases/p0-infrastructure.md) | ⬜ | |
-| [P1](phases/p1-journal-port.md) | ⬜ | |
-| [P2](phases/p2-event-archive.md) | ⬜ | |
-| [P3](phases/p3-lifecycle-and-fencing.md) | ⬜ | |
-| [P4](phases/p4-replay-api.md) | ⬜ | |
+| [P1](phases/p1-schema-and-config.md) | ⬜ | |
+| [P2](phases/p2-postgres-journal.md) | ⬜ | |
+| [P3](phases/p3-containerization.md) | ⬜ | |
 
-When a phase closes, record what shipped — and every correction discovered against the real
-database — in an **"As implemented"** note at the bottom of that phase file, the same way
-[`../phases/`](../phases/) does. Then update this table.
+When a phase closes, record what shipped — and every correction found against the real database —
+in an **"As implemented"** note at the bottom of that phase file, as
+[`../phases/`](../phases/) already does. Then update this table.
