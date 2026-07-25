@@ -578,13 +578,74 @@ Every resource was deleted afterwards.
 | The chart publishes to Harbor OCI and pulls back | ✅ robot account + router CA; `--app-version` becomes the default image tag |
 | GitHub → Gitea mirror | ✅ both repos, workflow green, branches and `.engine-ref` present in Gitea |
 
+### The runner has now executed it — and the answers were not the expected ones
+
+This section used to end "the Gitea build job has never executed", naming the runner's own
+environment as the last unknown. It has now run end to end. Everything the runner was *suspected* of
+turned out to be fine; every actual failure came from somewhere else.
+
+| Open question | Answer |
+|---|---|
+| Can the runner run kaniko? | ✅ yes — the docker socket is mounted into job containers |
+| Cold Gradle build inside kaniko (§10's second risk) | ✅ ~90 s |
+| Does `actions/setup-java@v4` resolve there? | ❌ **removed** — it fetches ~190 MB, which cannot arrive (below) |
+| Do the DB-backed tests actually run in CI? | ✅ **yes** — 47 test classes against a real PostgreSQL via Testcontainers |
+
+**9. The runner's Docker daemon has the wrong MTU, and it silently eats large downloads.**
+This is the one worth remembering. `dind` hands every container an MTU of 1500 while the pod network
+underneath it is 1400, so any response whose path emits full-size segments is **dropped without an
+error** — the connection opens, TLS completes, then nothing arrives. Small responses are unaffected,
+which is exactly why it never looks like a network fault. Measured from a container on that daemon:
+
+| Source | Size | Result |
+|---|---|---|
+| `registry.npmjs.org` | 4 MB | ✅ |
+| `repo1.maven.org` | 1 MB | ✅ |
+| `get.helm.sh` | 17 MB | ❌ timeout, 0 bytes |
+| `gradle-8.14-bin.zip` | 137 MB | ❌ timeout, 0 bytes |
+| the same 137 MB, same image, network created with `--opt com.docker.network.driver.mtu=1400` | 137 MB | ✅ complete, in under a second |
+
+It had already been paid for three times in three costumes: `curl: (28) SSL connection timeout` on
+helm (read as a flaky mirror), `setup-node` hanging on a GitHub release asset in the sibling manager
+pipeline (read as a broken action), and the Gradle wrapper's `failed: timeout (10000ms)` (read as a
+bad distribution URL). Hence two rules in `build-publish.yml`: **every tool arrives as an image
+layer** — image pulls are performed by the daemon itself, in the pod's network namespace, at the
+pod's MTU — and **kaniko runs on a per-run network created at 1400**, because the Dockerfile's first
+act is `./gradlew`.
+
+The real fix is `--mtu=1400` on the runner's `dind` sidecar, which would let all four repos delete
+these workarounds. That is a cluster change, in the gitops repo, and is deliberately not made here.
+
+**10. Four workflow defects, each of which read as a different kind of error.**
+- **kaniko saw an empty context.** `docker run -v "$PWD:/workspace"` asks the *daemon* to bind a path
+  that exists only inside the *job container*; the daemon is a separate `dind` sidecar, so it created
+  an empty directory and mounted that. kaniko's `error resolving dockerfile path` was correct and
+  read as a typo. The context is now streamed in as a tar over the docker API, and the job asserts
+  `server/Dockerfile`, `rulesEngine/src` and `.dockerignore` arrived before starting a build.
+- **`${{ secrets.HARBOR_USERNAME }}` interpolated into a `run:` body.** The robot name contains a
+  `$`, so bash expanded `$sc-boardgame` before the value was ever used and `set -u` killed the step
+  with `line 4: sc: unbound variable` — which reads like a syntax error in the workflow rather than a
+  value problem. Secrets now arrive via `env:`, where nothing parses them as source.
+- **`.engine-ref: main` named a branch that does not exist on Gitea.** `rulesEngine`'s mirror
+  workflow lives only on its `ci/gitea-mirror` branch and has never been merged, so `main` has never
+  mirrored and the Gitea copy has exactly one branch. Pinned to a SHA; see that file for how to
+  unpin. **This is the outstanding half of G0.**
+- **The step that reports whether the DB tests ran became a second failure.** The runner invokes
+  `run:` with `-e` already set and `set -uo pipefail` does not remove it, so on a build that never
+  reached the test task an unmatched glob made `grep` exit 2 — stacking a bogus "exit code 2" on top
+  of the real error the step existed to explain.
+
+**11. `deploy/**` is a trigger now.** A pipeline whose correctness can only be established by running
+it, but which only runs on `master`, can only be tested by merging — which is how this file reached
+three unrunnable states before it published anything. Safe here because the pipeline stops at the
+registry: a branch build pushes `server:<sha8>` and nothing else, and the chart stays tag-only.
+
 ### What is still not proven
 
-**The Gitea build job has never executed.** `build-publish.yml` triggers on `master` and tags, and
-this work is on a feature branch, so the runner has not yet built an image or pushed a chart itself —
-the image above was built locally and pushed with the same robot credentials the job uses. The
-credential path, the registry, the CA and the chart are all verified; what remains unverified is the
-runner's own environment: whether it can run kaniko, whether `actions/setup-java@v4` resolves there,
-and how long a cold Gradle build takes inside kaniko (§10's second risk). That is answered by the
-first push to `master`, and it is the reason `verify` and `chart-lint` gate the build rather than
-running after it.
+- **`rulesEngine`'s `main` does not mirror to Gitea**, so `.engine-ref` is pinned to the head of its
+  `ci/gitea-mirror` branch — the newest engine revision that exists on Gitea at all. Merging that
+  branch into `rulesEngine`'s `main` on GitHub closes G0 properly and lets `.engine-ref` name a
+  branch again.
+- **§9's end-to-end cluster run has not been repeated against the published artifacts.** §13's run
+  used a locally built image. The pipeline's own output is now in Harbor, but no game has yet been
+  created from `sc-game-server` 0.1.0 *as published*.

@@ -62,7 +62,16 @@ spec:
         - name: migrate
           # Same image as the game servers — Flyway and the migrations are inside it. Pin this to
           # the version whose schema you intend, not to a floating tag.
-          image: registry.example.com/sc-boardgame/server:0.1.0
+          #
+          # The sha-suffixed tag, not the bare `v0.1.0`, and not `0.1.0` — which is what this said
+          # before anything had ever been published and which no build will ever produce. CI emits
+          # THREE names for a release and they are not interchangeable:
+          #   server:v0.1.0-6a162c16   the git tag plus the commit; only one build can ever own it
+          #   server:v0.1.0            the same image today, but re-taggable tomorrow
+          #   sc-game-server 0.1.0     the CHART version, which drops the `v` (semver, not a ref)
+          # The migrations live inside the image, so the tag pinned here IS the schema version you
+          # get. That is exactly the case for the one name that cannot be moved out from under you.
+          image: registry.example.com/sc-boardgame/server:v0.1.0-6a162c16
           imagePullPolicy: IfNotPresent
           # The image's entrypoint is the SERVER, which binds a port and blocks forever — a Job
           # running it would never complete. SchemaMigrator opens the pool (which runs Flyway),
