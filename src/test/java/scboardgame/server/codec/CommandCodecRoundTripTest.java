@@ -120,6 +120,16 @@ class CommandCodecRoundTripTest {
         assertRoundTrips(new Command.Retreat(
                 PLAYER, ORDER, List.of(new UnitId(UNIT_DEF, 3), new UnitId(UNIT_DEF, 4)), Optional.of(ROUTE), 2));
         assertRoundTrips(new Command.Retreat(PLAYER, ORDER, List.of(new UnitId(UNIT_DEF, 3)), Optional.empty(), 1));
+        // Combat abilities (M9).
+        assertRoundTrips(new Command.UseStartOfBattleAbility(PLAYER, ORDER, new CardId(20), PAYMENT));
+        assertRoundTrips(new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.of(new UnitId(UNIT_DEF, 7))));
+        assertRoundTrips(new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.empty()));
+        assertRoundTrips(new Command.PassStartOfBattleAbilities(PLAYER, ORDER));
+        assertRoundTrips(new Command.ChooseEndOfDestroyUnitsCasualty(PLAYER, ORDER, 0, new UnitId(UNIT_DEF, 8)));
+        assertRoundTrips(new Command.WithdrawCloakedUnit(PLAYER, ORDER, 0, 3));
+        assertRoundTrips(new Command.DeclineCloakWithdrawal(PLAYER, ORDER, 0));
+        assertRoundTrips(new Command.UseRecall(PLAYER, ORDER, new UnitId(UNIT_DEF, 9), 2));
+        assertRoundTrips(new Command.ChooseSplashCasualty(PLAYER, ORDER, new UnitId(UNIT_DEF, 10)));
     }
 
     /**
@@ -163,6 +173,39 @@ class CommandCodecRoundTripTest {
         assertTrue(json.get("payment").isArray(), "a Map must encode as an array of {key,value} entries");
         assertEquals(2, json.get("payment").size());
         assertTrue(json.get("payment").get(0).has("key") && json.get("payment").get(0).has("value"));
+    }
+
+    /**
+     * {@link Command.UseStartOfBattleAbility} (M9.5) combines a {@code CardId} scalar-id field
+     * ({@code ability}) with the same {@code Map<ResourceCardId, Integer>} payment shape {@code
+     * BuildWorkers}/{@code PurchaseBuildingOrModule} already exercise — both decode through the
+     * fully generic {@link IdCodec} reconstructor with no new code, which this pins explicitly.
+     */
+    @Test
+    void useStartOfBattleAbilityEncodesAbilityIdAndPaymentMap() {
+        Command.UseStartOfBattleAbility command =
+                new Command.UseStartOfBattleAbility(PLAYER, ORDER, new CardId(20), PAYMENT);
+        ObjectNode json = CommandCodec.encode(command);
+        assertEquals(20, json.get("ability").intValue(), "CardId is a scalar-unwrap id");
+        assertTrue(json.get("payment").isArray(), "a Map must encode as an array of {key,value} entries");
+        assertEquals(2, json.get("payment").size());
+        assertEquals(command, CommandCodec.decode(json));
+    }
+
+    /** {@link Command.UseConsume}'s {@code Optional<UnitId>} field round-trips both present and empty. */
+    @Test
+    void useConsumeOptionalUnitToDestroyRoundTrips() {
+        Command.UseConsume withUnit =
+                new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.of(new UnitId(UNIT_DEF, 7)));
+        ObjectNode withUnitJson = CommandCodec.encode(withUnit);
+        assertTrue(withUnitJson.get("unitToDestroy").isObject(), "a present composite-id Optional encodes as an object");
+        assertEquals(withUnit, CommandCodec.decode(withUnitJson));
+
+        Command.UseConsume withoutUnit = new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.empty());
+        ObjectNode withoutUnitJson = CommandCodec.encode(withoutUnit);
+        assertTrue(withoutUnitJson.get("unitToDestroy").isNull(),
+                "an empty Optional must encode as present-but-null, never omitted");
+        assertEquals(withoutUnit, CommandCodec.decode(withoutUnitJson));
     }
 
     @Test

@@ -29,10 +29,10 @@ import org.junit.jupiter.api.Test;
  * shape the reflective serializer can't walk, the <em>server build</em> fails naming the uncovered
  * variant, rather than shipping a runtime gap.
  *
- * <p>The verified surface counts as measured here (printed on run): {@code Command} = 40,
- * {@code RedactedEvent} = 70, {@code Rejection} = 80 (as of engine M8 combat — up from 26/54/52 at
- * S2's original writing; this is the drift the alarm was built to catch). These are asserted so a
- * silent engine change is loud.
+ * <p>The verified surface counts as measured here (printed on run): {@code Command} = 48,
+ * {@code RedactedEvent} = 83, {@code Rejection} = 94 (as of engine M9 combat cards/keywords — up
+ * from 26/54/52 at S2's original writing, 40/70/80 at engine M8; this is the drift the alarm was
+ * built to catch). These are asserted so a silent engine change is loud.
  */
 class CodecContractTest {
 
@@ -47,7 +47,7 @@ class CodecContractTest {
         Set<String> stale = uncovered(CommandCodec.registeredTypes(), permitted);
         assertTrue(stale.isEmpty(), "CommandCodec registers a command the engine no longer defines: " + stale);
         System.out.println("[contract] Command permitted subtypes = " + permitted.size());
-        assertEquals(40, permitted.size(), "verified Command surface count drifted from 40");
+        assertEquals(48, permitted.size(), "verified Command surface count drifted from 48");
     }
 
     @Test
@@ -58,7 +58,7 @@ class CodecContractTest {
         }
         int count = RedactedEvent.class.getPermittedSubclasses().length;
         System.out.println("[contract] RedactedEvent permitted subtypes = " + count);
-        assertEquals(70, count, "verified RedactedEvent surface count drifted from 70");
+        assertEquals(83, count, "verified RedactedEvent surface count drifted from 83");
     }
 
     @Test
@@ -73,7 +73,7 @@ class CodecContractTest {
         }
         int count = Rejection.class.getPermittedSubclasses().length;
         System.out.println("[contract] Rejection permitted subtypes = " + count);
-        assertEquals(80, count, "verified Rejection surface count drifted from 80");
+        assertEquals(94, count, "verified Rejection surface count drifted from 94");
     }
 
     @Test

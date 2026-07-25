@@ -41,7 +41,12 @@ import java.util.Set;
  * (skirmish arrangement/support/card-placement/resolution/retreat) added here under the
  * "Combat" heading (the M8 battle rule family) — none of them needed a new id shape, only the pre-existing
  * {@code PlayerId}/{@code OrderId}/{@code UnitId}/{@code CardId}/{@code RouteId} plus the new
- * {@code CombatCardSlot} enum, which {@link IdCodec} already handles generically.
+ * {@code CombatCardSlot} enum, which {@link IdCodec} already handles generically. Engine M9 (combat
+ * cards/keywords/abilities) grew it again, 40 to 48: eight new variants (start-of-battle abilities,
+ * Cloaking's withdraw-or-decline choice, Recall, and the two end-of-battle forced-casualty choices —
+ * end-of-Destroy-Units and splash) added here under the "Combat abilities (M9)" heading — again no
+ * new id shape, only {@code PlayerId}/{@code OrderId}/{@code UnitId}/{@code CardId}/{@code
+ * ResourceCardId} the generic {@link IdCodec} reconstructor already covers.
  */
 public final class CommandCodec {
 
@@ -107,6 +112,15 @@ public final class CommandCodec {
         register(registry, Command.ResolveSkirmish.class);
         register(registry, Command.ChooseSkirmishTarget.class);
         register(registry, Command.Retreat.class);
+        // Combat abilities (M9).
+        register(registry, Command.UseStartOfBattleAbility.class);
+        register(registry, Command.UseConsume.class);
+        register(registry, Command.PassStartOfBattleAbilities.class);
+        register(registry, Command.ChooseEndOfDestroyUnitsCasualty.class);
+        register(registry, Command.WithdrawCloakedUnit.class);
+        register(registry, Command.DeclineCloakWithdrawal.class);
+        register(registry, Command.UseRecall.class);
+        register(registry, Command.ChooseSplashCasualty.class);
         return Collections.unmodifiableMap(registry);
     }
 

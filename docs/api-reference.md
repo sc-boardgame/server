@@ -175,7 +175,7 @@ The engine ships typed Java values with **no wire format**; the server owns the 
 - **Everything else** — outbound events, rejections, and nested sealed unions (`Upgrade`,
   `ResourceCardId`) — use **`@kind`** = the variant's simple name.
 
-The 40 valid inbound `@type` values are exactly the `Command` variant names from the
+The 48 valid inbound `@type` values are exactly the `Command` variant names from the
 [engine reference §3](../../rulesEngine/docs/api-reference.md#3-commands-client--engine-input):
 `ChooseFaction`, `PlacePlanet`, `PlaceBase`, `DeclineBasePlacement`, `PlaceZAxisRoute`,
 `PlaceStartingForces`, `PlaceOrder`, `RevealOrder`, `ExecuteOrder`, `TakeEventCardOption`,
@@ -185,7 +185,12 @@ The 40 valid inbound `@type` values are exactly the `Command` variant names from
 `DiscardCombatCards`, `PairSkirmish`, `UnpairSkirmish`, `ConfirmArrangement`, `AssignSupport`,
 `UnassignSupport`, `ConfirmSupport`, `PlaceStandardCard`, `PlaceReinforcementCard`,
 `PlaceCombatCardFromDeck`, `UnplaceCombatCard`, `ConfirmCardPlacement`, `ResolveSkirmish`,
-`ChooseSkirmishTarget`, `Retreat`.
+`ChooseSkirmishTarget`, `Retreat`, `UseStartOfBattleAbility`, `UseConsume`,
+`PassStartOfBattleAbilities`, `ChooseEndOfDestroyUnitsCasualty`, `WithdrawCloakedUnit`,
+`DeclineCloakWithdrawal`, `UseRecall`, `ChooseSplashCasualty` (the last eight are engine M9's
+combat-ability commands: Step 2 start-of-battle abilities, Cloaking's withdraw-or-decline choice,
+Recall, and the Step 7/8 forced-casualty choices — see
+[engine reference §3.6](../../rulesEngine/docs/api-reference.md#36-combat--while-a-battleframe-is-open-btl-bg-cbt-bg-gvf-bg-key-bg)).
 
 ### Value encoding rules
 

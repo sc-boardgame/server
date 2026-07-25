@@ -109,8 +109,8 @@ The engine-drift guard, mirroring the engine's own registry/golden-file discipli
 
 A permanent `theAlarmBitesWhenAVariantIsDropped` test locks the coverage logic in. **This is what
 makes engine M8 combat (new commands/events) a compile/test failure in one file rather than a silent
-runtime gap.** The measured counts are asserted at runtime: `Command` = 40, `RedactedEvent` = 70,
-`Rejection` = 80 (as of engine M8 complete).
+runtime gap.** The measured counts are asserted at runtime: `Command` = 48, `RedactedEvent` = 83,
+`Rejection` = 94 (as of engine M9 complete; up from 40/70/80 at engine M8).
 
 ## The redaction boundary
 
