@@ -17,4 +17,29 @@
 #
 # A branch is fine day to day. Pin a tag or SHA for a release build you want to be able to
 # reproduce byte for byte later.
-main
+#
+# ── Why this is a SHA and not `main`, which is what it said and what it should say ────────────
+# It said `main` and the CI checkout failed with
+#
+#     ::error::A branch or tag with the name 'main' could not be found
+#
+# — not because the branch does not exist, but because it does not exist ON GITEA. `rulesEngine`
+# reaches Gitea the same way this repo does, through its own
+# `.github/workflows/push-to-gitea.yml`, and that workflow mirrors *the branch it is pushed on*.
+# It currently lives only on `ci/gitea-mirror` in `sc-boardgame/rulesEngine` and has never been
+# merged to `main`, so `main` has never mirrored and the Gitea copy has exactly one branch:
+# `ci/gitea-mirror`. A checkout of `main` there resolves to nothing, and it fails in the sibling
+# checkout step where it reads as a bad ref in THIS file.
+#
+# The SHA below is `ci/gitea-mirror`'s head — the newest engine revision that exists on Gitea at
+# all, and the one this server is verified to compile against (`./gradlew compileTestJava` against
+# this exact tree, plus it is what the local dev stack has been running). Pinning it is what the
+# paragraph above already recommends for a release build; it is written as a SHA rather than as
+# the branch name because `ci/gitea-mirror` is CI plumbing, not an engine line, and a build should
+# not silently follow it.
+#
+# TO UNPIN: merge `ci/gitea-mirror` into `rulesEngine`'s `main` on GitHub. `main` then mirrors on
+# every push, the branch name resolves, and this can go back to being one word. Until then, moving
+# the server to a newer engine means moving this SHA and mirroring that revision — both halves,
+# or the build fails here again.
+1af785f03300a2b23ff7f12fd5aa8a9c4936803a
