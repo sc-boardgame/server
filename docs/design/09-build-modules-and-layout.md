@@ -9,18 +9,34 @@ the concerns in this folder:
 src/main/java/scboardgame/server/
   ServerMain.java     # wires a GameHost + Seats + Javalin app together and starts listening
   host/               # GameHost, the single-writer pipeline, Journal/InMemoryJournal/DurableJournal,
-                      #   GameSnapshot, Subscriber, GameStatus, GameHostRegistry            (ch. 2, 6)
+                      #   JournalFold, GameSnapshot, Subscriber, GameStatus, GameHostRegistry (ch. 2, 6)
   codec/              # IdCodec, OutboundJson, CommandCodec, CatalogJson, RulesetCodec, DecodeError (ch. 3)
   http/               # CommandHandler, ReadHandlers, ViewHandler, BearerAuth, HttpErrorHandling  (ch. 4, 5)
   stream/             # SseChannel — the SSE transport                                         (ch. 5)
   auth/               # Seats, InMemorySeats, CommandActor                                      (ch. 7)
   bootstrap/          # Bootstrap (newGame provisioning) + AdminHandlers                        (ch. 6, 7)
+  persistence/        # PersistenceConfig, Database, SqlErrors, BuildInfo, PostgresJournal,
+                      #   GameRegistry, JournalFencedException, PersistenceException,
+                      #   CompletionRecorder — the ONLY package permitted to touch JDBC       (ch. 6)
 ```
 
 **Framework isolation:** only `http/`, `stream/`, `bootstrap/`'s handler classes, and `ServerMain`
 import Javalin/Jetty. `host/` and `codec/` are framework-agnostic — the framework choice is reversible
 and scoped to those packages. Each package carries a `package-info.java` stating its one
 responsibility.
+
+**JDBC confinement (persistence P1), enforced the same way as the facade ban:**
+`ArchitectureTest.jdbcIsConfinedToThePersistencePackage` (ArchUnit) forbids any class outside
+`scboardgame.server.persistence` from depending on `java.sql..`, `javax.sql..`, `org.postgresql..`,
+`com.zaxxer.hikari..`, or `org.flywaydb..` — no handler, host, or codec class anywhere else ever
+touches a `Connection`. Proven to bite two ways: an automated in-memory `JavaClasses` fixture
+(`theJdbcConfinementRuleBitesWhenAnOutsideClassImportsSql`, a permanent regression test), and a
+one-time manual proof during implementation (a temporary `java.sql.Connection` field added to
+`host.GameHostRegistry`, confirmed to fail the rule with the exact violation message, then reverted
+with `git diff` showing no residual change). This is also *why* `persistence.PersistenceException`
+exists (ch. 6): a method declaring `throws SQLException` would force that dependency on every caller
+across the package boundary, so every `persistence` entry point wraps `SQLException` into the
+unchecked `PersistenceException` before it can cross.
 
 ## Toolchain
 
@@ -48,6 +64,29 @@ this robust:
 publishing, give it a real `group`/`version`, drop the `includeBuild`, and replace the fabricated
 coordinate with the real one — no other source change needed.
 
+### The container build's parent-directory constraint (persistence P3)
+
+Ancestor-searching for `rulesEngine/` (point 2 above) is exactly what makes `server/Dockerfile`
+**unbuildable from a `server/`-only context**: `docker build -f server/Dockerfile .` must be run from
+the **parent** directory containing both `server/` and `rulesEngine/` as siblings
+(`sc-boardgame/`), never from `server/` itself — a build whose context is `server/` alone has no
+ancestor containing `rulesEngine/settings.gradle.kts` for the composite build to find, and fails at
+Gradle **configuration** time, before compiling a single source file. This is `settings.gradle.kts`'s
+own `error(...)` call firing, not a container-specific concern — it is the identical failure mode a
+local build would hit if run from the wrong directory, just encountered for the first time inside a
+Docker build stage. `Dockerfile`'s own header comment states the required invocation
+(`docker build -f server/Dockerfile .` from `sc-boardgame/`), and `docker-compose.yml` sets
+`build.context: ..` relative to its own location (`server/`) for the same reason.
+
+One consequence worth naming: `sc-boardgame/` (the build context root) is **not itself a git
+repository** — `server/` and `rulesEngine/` are two independent checkouts, each with its own `.git`.
+A single `COPY .git .git` (the shape a monorepo layout would need) does not work here; `Dockerfile`
+copies each checkout's `.git` to its own path instead (`COPY server/.git server/.git` /
+`COPY rulesEngine/.git rulesEngine/.git`), matching where `generateBuildInfo`'s `git describe` calls
+actually look. This build-context requirement, and the Dockerfile/Compose/`.dockerignore` mechanics
+around it, are unexecuted against a real Docker build on the machine that authored them — see
+ch. 6's and ch. 10's "Known limits."
+
 ## Dependencies
 
 Kept lean, honoring the engine's ethos:
@@ -58,14 +97,55 @@ Kept lean, honoring the engine's ethos:
   one-process-per-game model's fast startup better than a heavyweight framework.
 - **pcollections** — the engine facade exposes `PVector`/`PSet` in its public signatures but declares
   the dependency as non-transitive `implementation`, so the server declares its own (version-matched).
-- **JUnit 5** + **ArchUnit** (the facade-ban test) — test scope.
+- **JUnit 5** + **ArchUnit** (the facade-ban test, and its JDBC-confinement sibling above) — test
+  scope.
+
+**Added by persistence P1–P2** — all confined to `persistence/` by the ArchUnit rule above:
+
+- **`org.postgresql:postgresql:42.7.7`** — the JDBC driver.
+- **`com.zaxxer:HikariCP:5.1.0`** — the connection pool (`Database`, ch. 6).
+- **`org.flywaydb:flyway-core:10.20.1`** + **`org.flywaydb:flyway-database-postgresql:10.20.1`**
+  (`runtimeOnly`) — schema migration. The separate Postgres dialect module is genuinely required by
+  Flyway 10, not merely recommended; the build does not resolve `V1__initial_persistence.sql` against
+  Postgres without it.
+- **`org.testcontainers:postgresql:1.20.4`** + **`org.testcontainers:junit-jupiter:1.20.4`**
+  (`testImplementation`) — the Docker-backed test harness (`PostgresTestBase`, ch. 10).
+- **`org.slf4j:slf4j-api`** — added explicitly on the **compile** classpath for `SqlErrors`' WARN-level
+  retry logging; it was already present transitively (Javalin/Jetty pull it in), but a class that
+  references `Logger`/`LoggerFactory` directly needs it declared, not leaked in incidentally through
+  a dependency that could change.
+
+All four Postgres-adjacent dependencies (plus `slf4j`) needed their own entries in `ArchitectureTest`'s
+facade-ban allow-list alongside the JDBC-confinement rule itself — otherwise the facade ban would
+reject `persistence/` for depending on a library the server hasn't declared, on top of the
+confinement rule governing *which* package may depend on it at all.
+
+## Build-injected version stamps
+
+`game.engine_version` and `game.server_version` (ch. 6's schema) tell a future reader which build
+produced an archived game. `build.gradle.kts`'s `generateBuildInfo` task writes
+`scboardgame-build.properties` onto the classpath at build time, running `git describe --always
+--dirty` against **both** checkouts — the server's own `rootDir` and the composite-build-discovered
+`rulesEngine` directory — and catching every failure to fall back to the literal string `"unknown"`
+rather than failing the build. `persistence.BuildInfo.load()` reads the resource off the classpath
+(via a `ClassLoader`, not a `Class` — the resource name must be root-relative, and `Class#getResourceAsStream`
+with a non-absolute name resolves against the caller's package instead) with the same `"unknown"`
+fallback if the resource or a key inside it is missing. Resolving at **build** time, not runtime, is
+deliberate: a container has no `.git` at all inside it, so a runtime `git` invocation cannot work —
+and, concretely, a build issued from inside this very git *worktree* (whose `server/.git` is a
+one-line pointer file, not a real repository) degrades gracefully to `server.version=unknown` rather
+than failing.
 
 ## Building & running
 
 - `./gradlew build` — compile + run the full test suite.
 - `./gradlew run` (`application` plugin, mainClass `scboardgame.server.ServerMain`) — start the server;
-  optional port via `--args="<port>"` (default 7070). It prints each seat's bearer token and the admin
-  token to stdout at startup.
+  optional port via `--args="<port>"`, `SCBG_PORT`, or the default 7070 (ch. 1 precedence). It prints
+  each seat's bearer token and the admin token to stdout at startup (or honors `SCBG_ADMIN_TOKEN` if
+  set — ch. 7).
+- `docker compose up --build` (from `sc-boardgame/`, the parent directory — see below) — the
+  containerized path: Postgres + the server, wired per `docker-compose.yml`. **Never run on the
+  machine that authored this**, which has no Docker at all — see ch. 6's and ch. 10's "Known limits."
 
 Requires a Java 24 JDK discoverable by Gradle's toolchain detection (auto-download is off in this
 workspace).

@@ -1,7 +1,8 @@
 # 2. Concurrency & the command pipeline
 
 > Package: `scboardgame.server.host`. Key types: `GameHost`, `Journal`/`InMemoryJournal`,
-> `Subscriber`, `GameStatus`, `GameHostRegistry`.
+> `Subscriber`, `GameStatus`, `GameHostRegistry`. (Persistence's `DurableJournal`/`PostgresJournal` —
+> the other two `Journal` implementations — are ch. 6.)
 
 This is the load-bearing subsystem. The engine guarantees determinism *only if* commands are applied
 in one total order against one authoritative state. Getting that ordering — plus global event
@@ -52,21 +53,72 @@ switch result:
   Refused(rejection) -> return Refused(rejection)          // touches NOTHING: not current, not nextSeq, not the journal
   Reduced(next, events) ->
     firstSeq = nextSeq.getAndAdd(events.size())            // a contiguous seq run, assigned atomically
-    journal.append(firstSeq, command, events)
+    try:
+      journal.append(firstSeq, command, events)
+    catch RuntimeException e:
+      nextSeq.addAndGet(-events.size())                    // un-burn the range — see below
+      return Unavailable(reason, fenced)                   // current, nextSeq, journal all still untouched
     current.set(new Committed(next, firstSeq + events.size() - 1))   // sole writer of current; state + watermark together
     fanOut(firstSeq, events, actor)                        // redact per subscriber, enqueue
+    notifyCommitListeners(current.get())                   // onCommit seam (persistence P2 task 8)
     return Accepted(firstSeq, caller's own redacted events)
 ```
 
-Three invariants this encodes:
+Four invariants this encodes:
 
 - **A multi-event batch gets a contiguous `seq` run**, assigned in one `getAndAdd`. One `reduce` can
   emit several events (an obstruction cascade, `OrderReturned` + `ExecutionTurnAdvanced`, …); their
   seqs are never interleaved with another command's.
 - **A refusal is a no-op.** `current`, `nextSeq`, and the journal are untouched; the caller gets the
   typed `Rejection` (which carries its governing `RuleId`).
+- **A failed append is *also* a no-op** (persistence/plan.md P2 task 6, the fix for the
+  burned-seq-range hazard). `nextSeq` is necessarily incremented *before* `append` runs — `append`
+  needs to know its own `firstSeq` for the insert to be idempotent (ch. 6) — so a throwing `append`
+  explicitly un-burns that range with `nextSeq.addAndGet(-events.size())` before surfacing
+  `SubmitResult.Unavailable(reason, fenced)` to the caller (never `Refused`: the command was legal,
+  only durability failed, and the caller may safely retry the identical command).
 - **`current` is published exactly once per commit**, and the publish carries both the new state and
   the highest seq now reflected in it (the `Committed` record — see next).
+
+**The rollback's correctness rests entirely on one property: `Journal.append` must be definitive.**
+It must never return or throw leaving "did it commit?" unanswered — either the batch is durable on
+return, or it is *known* not to be durable when it throws. If an implementation could throw over a
+batch that actually committed, this rollback would hand the same seq to the next command while the
+first is durable, forking the total order `GameHostConcurrencyTest` and SSE resume both depend on
+never happening. A local `fsync` (`DurableJournal`) gives this for free; a network-backed journal
+does not — `persistence.PostgresJournal` had exactly this hole (a lease-revocation race after an
+acknowledged-but-lost commit) until an adversarial review round found and closed it, and that fix
+is itself unverified against a real database (ch. 6). **This rollback is only as sound as the
+weakest `Journal.append` in the codebase.**
+
+## `SubmitResult` — three outcomes, not two
+
+`GameHost.SubmitResult` is `sealed … permits Accepted, Refused, Unavailable`:
+
+- **`Accepted(firstSeq, callerEvents)`** — committed; the caller's own redacted batch.
+- **`Refused(rejection)`** — illegal per the engine; carries the governing `RuleId`. Maps to HTTP
+  422 (ch. 4).
+- **`Unavailable(reason, fenced)`** (persistence P2 task 7) — legal and reduced, but could not be
+  made durable; nothing was committed. `fenced = true` means another writer owns this game (ch. 6's
+  epoch fencing) — fatal, non-retryable, and this process must stop serving the game; `fenced =
+  false` is a transient durability failure the very next command may well survive. Collapsing this
+  into `Refused` would tell a client its legal move was against the rules, which is both false and
+  unactionable — `http.CommandHandler` maps it to 503 (transient) or 409 (fenced), never to 422
+  (ch. 4). Being `sealed` means every exhaustive `switch` over `SubmitResult` became a compile error
+  the moment this variant was added, forcing every call site to decide what to do with an undurable
+  command rather than silently falling through a `default`.
+
+## The `onCommit` listener seam
+
+`GameHost.onCommit(Consumer<Committed> listener)` (persistence P2 task 8) registers a listener
+invoked **on the writer thread, immediately after each commit publishes**, with the `Committed` the
+commit produced. The seam exists so bookkeeping that must react to committed state — persistence's
+`CompletionRecorder`, which stamps a game's `status = 'COMPLETED'` once `GameStatus.of(state)`
+reaches `Phase.GAME_OVER` (ch. 6) — can live entirely in `persistence` without `host` ever importing
+it: `host` stays free of any persistence dependency, which is what the ArchUnit JDBC-confinement
+rule (ch. 9) requires. A listener must not block (it runs on the single writer) and must not throw —
+a throwing listener is caught and logged (`notifyCommitListeners`), never propagated, because
+bookkeeping must never take down a game that has already committed.
 
 ## The `Committed` bundle (atomic state + watermark)
 
@@ -98,9 +150,12 @@ detected without ever stalling the writer.
 
 An append-only log seeded with `{players, ruleset, seed}` (a `Journal.Seed`) so the whole game —
 Setup shuffles included — re-folds from `GameState.newGame` + the recorded commands. `InMemoryJournal`
-is the S1 default; `DurableJournal` (ch. 6) backs the same interface with a file. Entries are
-`Entry(long firstSeq, Command command, List<Event> events)`; `entriesFrom(long seq)` feeds the
-reconnect backfill (ch. 5).
+is the default (`SCBG_PERSISTENCE=memory`); `DurableJournal` (a local file) and `PostgresJournal`
+(a central database) are the other two implementations behind the same interface (ch. 6). Entries
+are `Entry(long firstSeq, Command command, List<Event> events)`; `entriesFrom(long seq)` feeds the
+reconnect backfill (ch. 5) identically regardless of backend. `Journal.append`'s contract —
+`Fenced`-markable, and required to be *definitive* — is what the seq-rollback above depends on; see
+ch. 6 for the full contract and which backend's implementation of it is unverified.
 
 ## `GameStatus`
 

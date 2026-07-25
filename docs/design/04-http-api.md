@@ -21,7 +21,7 @@ handlers are registered via `JavalinConfig.routes` (a `JavalinDefaultRoutingApi`
 
 | Method & path | Purpose | Success | Failure |
 |---|---|---|---|
-| `POST /api/commands` | Submit one command as your seat's player | `200` + your redacted events (each with its `seq`) | `400` malformed, `401` bad/missing token, `403` acting as another player, `422` + `Rejection` (with `RuleId`) on engine refusal |
+| `POST /api/commands` | Submit one command as your seat's player | `200` + your redacted events (each with its `seq`) | `400` malformed, `401` bad/missing token, `403` acting as another player, `422` + `Rejection` (with `RuleId`) on engine refusal, `503` + `Retry-After` on a transient durability failure, `409` when fenced by another writer (persistence P2 — see below) |
 
 ### Observe & read
 
@@ -52,10 +52,36 @@ and any endpoint returning an un-redacted `GameState` to a normal seat.
 1. **Resolve the bearer token** to a seat `PlayerId` (`BearerAuth.requireSeat`) → `401` if missing/invalid.
 2. **Decode the body** via `CommandCodec.decode(ctx.body())` → `400` (a `DecodeError`) on any malformed/unknown/extra/missing/unparseable input.
 3. **Impersonation guard:** the decoded command's own `player` component (`CommandActor.actorOf`, which reflects the `player` record component — `Command` has no interface-level `player()` accessor) must equal the seat → `403` otherwise.
-4. **`GameHost.submit(seat, command)`** → `Accepted` maps to `200`, `Refused` to `422`.
+4. **`GameHost.submit(seat, command)`** → `Accepted` maps to `200`, `Refused` to `422`, `Unavailable`
+   to `503` (transient) or `409` (fenced) — see below.
 
 The impersonation guard is orthogonal to engine legality: the token check guards *who you may act as*;
 the engine independently checks *whether the move is legal*.
+
+## Durability failures — `503` and `409` (persistence P2)
+
+`GameHost.submit` can return a third outcome besides `Accepted`/`Refused`: `Unavailable(reason,
+fenced)` (ch. 2, ch. 6) — the command was legal and reduced, but the journal could not make it
+durable, so **nothing was committed**. `CommandHandler.respondUnavailable` maps it:
+
+- **`503` + `Retry-After: 2`** when `fenced = false` — a transient failure (e.g. a lost database
+  connection). The identical command is safe to resend: `Journal.append` is required to be
+  idempotent and definitive (ch. 6), so nothing partial was left behind.
+- **`409`** when `fenced = true` — another container has taken over this game (ch. 6's epoch
+  fencing). Retrying against *this* process can never succeed, so it must not look retryable; the
+  client needs to be redirected to whoever now owns the game. On the first fenced result,
+  `ServerMain` logs at ERROR and begins shutdown so an orchestrator restarts or reaps the container.
+
+Both carry `{"apiVersion":1,"error":"<reason>","retryable":<bool>}`. **These must stay clearly
+distinct from `422`**: an engine rule refusal is always `422`, regardless of what's backing the
+journal — conflating a durability failure with a rules refusal would tell a client its legal move
+was illegal, which is both false and unactionable. `409` was reserved through S6 for "a genuine
+future state-conflict"; persistence P2 is that conflict.
+
+**Unverified.** The `409`/`503` mapping itself is exercised by unit tests with a `Journal` test
+double and genuinely passes. Whether a real `PostgresJournal` actually produces a fenced vs.
+transient failure in the field, under the interleavings ch. 6 describes, has never been exercised
+against a real database (ch. 6, ch. 10).
 
 ## Request / response shapes
 
@@ -109,8 +135,13 @@ reserved for the SSE stream, where each delivery travels alone):
 - `400` — malformed/unparseable request body (a codec `DecodeError`), never a `500`, never a partial command.
 - `401` — missing or invalid bearer token.
 - `403` — a well-formed command whose `player` isn't the token's seat (impersonation).
-- `422` — a well-formed but rules-illegal command; body is the `Rejection` with its `RuleId`. `409` is
-  reserved for a genuine future state-conflict (none exists today).
+- `422` — a well-formed but rules-illegal command; body is the `Rejection` with its `RuleId`. Never
+  used for a durability failure.
+- `503` — a transient persistence failure (`Unavailable(fenced = false)`); carries `Retry-After`. The
+  identical command may be safely retried.
+- `409` — this container has been fenced out by another writer for the same game
+  (`Unavailable(fenced = true)`, persistence P2's epoch fencing, ch. 6). Non-retryable against this
+  process.
 
 `HttpErrorHandling` registers the exception handlers mapping the typed `DecodeError` /
 `UnauthorizedException` / `ForbiddenException` to `400`/`401`/`403`.

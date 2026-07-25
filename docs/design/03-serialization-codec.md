@@ -14,7 +14,8 @@ failure, not a runtime surprise.**
 - **Outbound (engine → JSON) is generic.** One reflection-driven serializer walks record components,
   sealed subtypes, enums, collections, `Optional`, and ids. It covers every `RedactedEvent` (70),
   `PlayerView`, and `Rejection` (80) with no per-variant code — the same approach and rationale the
-  engine already committed to for its `CatalogExporter`.
+  engine already committed to for its `CatalogExporter`. Persistence P2 gave it a second caller: raw
+  `Event`, not just `RedactedEvent` — see "The redaction boundary" below.
 - **Inbound (JSON → `Command`) is a strict, hand-kept registry.** Deserialization can't be
   generic-for-free: the codec must pick the right sealed `Command` record for a `@type` and
   reconstruct each field to its typed id/enum. There is exactly **one** file enumerating the 40
@@ -105,18 +106,41 @@ The engine-drift guard, mirroring the engine's own registry/golden-file discipli
   one; a gap fails the build naming the uncovered variant (`missing a registry entry for: [MoveUnit]`);
 - reflect `RedactedEvent`/`Rejection` permitted subtypes → assert `OutboundJson` can serialize every
   one (a recursive shape check that also catches a new event carrying an id `IdCodec` doesn't know);
+- reflect **raw `Event`'s** permitted subtypes and assert the same recursive shape check passes on
+  every one (persistence P2 task 1) — see "The redaction boundary" below for why raw `Event`
+  entered the codec's coverage at all;
 - assert `PlayerView`'s whole embedded state graph is serializable by the generic pass.
 
-A permanent `theAlarmBitesWhenAVariantIsDropped` test locks the coverage logic in. **This is what
-makes engine M8 combat (new commands/events) a compile/test failure in one file rather than a silent
-runtime gap.** The measured counts are asserted at runtime: `Command` = 48, `RedactedEvent` = 83,
-`Rejection` = 96 (as of engine M10.1; up from 40/70/80 at engine M8, 48/83/94 at engine M9).
+A permanent `theAlarmBitesWhenAVariantIsDropped` test locks the `Command`/`RedactedEvent`/`Rejection`
+coverage logic in; the raw-`Event` arm has its own bite-proof
+(`theRawEventAlarmBitesWhenAVariantCarriesAnUnserializableShape`), fed a local record with an
+unserializable shape rather than a dropped variant, since the shape-walk (unlike the registry
+compare) can't be bitten by simply removing something from a set. **This is what makes engine M8
+combat (new commands/events) a compile/test failure in one file rather than a silent runtime gap.**
+The measured counts are asserted at runtime: `Command` = 48, `RedactedEvent` = 83, `Rejection` = 96
+(as of engine M10.1; up from 40/70/80 at engine M8, 48/83/94 at engine M9); raw `Event` = **83**,
+shipped *before* `PostgresJournal` ever encoded one, and found no gap on its first run (identical to
+`RedactedEvent`'s count today — an observation about the current engine, not a structural guarantee,
+so the two arms are asserted independently rather than one being derived from the other).
 
 ## The redaction boundary
 
-The only domain values `OutboundJson` is ever handed are `RedactedEvent` (from the fan-out, ch. 2),
-`PlayerView` (from `viewFor`), `Rejection`, and the catalog. The redacted forms already blank/omit
-hidden info and `Rng` by construction, so serializing them is safe. `PlayerView` embeds a full
-`GameState`, so `viewEnvelope` walks the entire state graph — but it is the *redacted* view (hands as
-counts, `Rng` blanked, orders as `RedactedOrder`), never a raw `GameState`. There is no code path
-that serializes a raw `Event` or raw `GameState` to a seat.
+The only domain values `OutboundJson` is ever handed **on a path a seat can read** are `RedactedEvent`
+(from the fan-out, ch. 2), `PlayerView` (from `viewFor`), `Rejection`, and the catalog. The redacted
+forms already blank/omit hidden info and `Rng` by construction, so serializing them is safe.
+`PlayerView` embeds a full `GameState`, so `viewEnvelope` walks the entire state graph — but it is the
+*redacted* view (hands as counts, `Rng` blanked, orders as `RedactedOrder`), never a raw `GameState`.
+There is no code path that serializes a raw `Event` or raw `GameState` **to a seat**.
+
+**`OutboundJson.encode` gained a second caller in persistence P2, and it is handed a raw `Event`.**
+`PostgresJournal.append` calls `OutboundJson.encode(event)` for every event in a committed batch and
+writes the result into `game_event.event` — the archive is deliberately un-redacted
+(persistence/plan.md §6 decision 7: "events are stored raw; redaction is per-viewer and happens on
+the way out"). This does not weaken the guarantee above: `game_event` is write-only from this
+server's own code (no `SELECT ... FROM game_event` appears anywhere outside test-only introspection —
+verified by grep), and nothing that reads it back exists in this codebase. The redaction boundary
+therefore reads precisely as: *redaction gates everything a player can observe; the archive is a
+separate, deliberately un-redacted permanent record that this server writes but never reads back*
+(ch. 6 has the full schema and hierarchy). The drift alarm above covers this caller too, so a future
+`Event` variant `OutboundJson` can't encode fails the build here, not mid-game inside
+`PostgresJournal.append`.

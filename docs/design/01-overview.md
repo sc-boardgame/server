@@ -28,10 +28,36 @@ streams redacted deltas, and persists a re-foldable journal.
 - Matchmaking, lobby, game-creation UX, account systems.
 - Routing / connection fan-out across many games, load balancing, discovery.
 
-The intended topology is the **dedicated-game-server pattern**: a future manager process spawns one
-of these per match, hands it its parameters (`{players, ruleset, seed}`) and mints its seats, and
-routes players to its address. When the game ends, the process is reaped. This document designs the
-unit the manager orchestrates, and nothing more.
+The topology is the **dedicated-game-server pattern**: a manager spawns one of these per match,
+hands it its parameters (`{players, ruleset, seed}`) and mints its seats, and routes players to its
+address. When the game ends, the process is reaped. This document designs the unit the manager
+orchestrates, and nothing more.
+
+## The deployment model, concretely (ch. 6, 9)
+
+The persistence work (P1–P3) turns the paragraph above from an aspiration into a real, if
+not-yet-executed, shape:
+
+- **Each session is a short-lived container** holding exactly one `GameHost` (unchanged from the
+  paragraph above) — but the container itself has **no durable local disk**. Durability lives
+  **outside** the container, in a central PostgreSQL database (`persistence.PostgresJournal` +
+  `GameRegistry`, ch. 6).
+- **A manager provisions a `game` row** (metadata, the re-foldable `{players, ruleset, seed}`, an
+  `epoch` fencing counter, and a `status`) before a container ever starts, and hands the container
+  that row's id via `SCBG_GAME_ID`. The container acquires a lease on it, folds whatever command
+  history already exists, and serves.
+- **Container restart is the ordinary way a game continues, not an exceptional recovery path.**
+  Resuming after a crash is *the same startup sequence* as a fresh start with an existing
+  `SCBG_GAME_ID` — there is no separate "recovery mode." A manager that decides a container died
+  just starts a replacement with the identical id; the `epoch` bump fences out the old one if it
+  turns out to still be alive.
+- **The standalone/dev path still exists**: with no `SCBG_GAME_ID`, a container provisions its own
+  `game` row and starts empty — what `docker compose up` does, and what keeps the server usable
+  with no manager at all.
+
+This model is **implemented but not exercised against a real database or a real container** on the
+machine that built it — see ch. 6's and ch. 9's "Known limits". The in-memory, single-process model
+this chapter otherwise describes remains fully exercised and is `SCBG_PERSISTENCE`'s default.
 
 ## The engine boundary — what we get, what we build
 
