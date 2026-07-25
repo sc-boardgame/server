@@ -21,7 +21,7 @@ import java.util.List;
  * keeps the driven game combat-free by construction (engine M8's real battle system isn't built
  * yet; only the M7.3 auto-win stub exists, and this driver simply never triggers it).
  */
-final class GameDriver {
+public final class GameDriver {
 
     private GameDriver() {
     }
@@ -37,7 +37,7 @@ final class GameDriver {
      *
      * @return how many commands were submitted to reach that point.
      */
-    static int driveOneFullRound(GameHost host, Engine verificationEngine, List<PlayerId> seats) {
+    public static int driveOneFullRound(GameHost host, Engine verificationEngine, List<PlayerId> seats) {
         boolean sawExecution = false;
         boolean sawRegrouping = false;
         int submitted = 0;
@@ -101,8 +101,14 @@ final class GameDriver {
         throw new IllegalStateException("didn't reach a fresh PlanningFrame within the iteration guard");
     }
 
-    /** Package-visible so other tests in this package (concurrency, read-consistency) can reuse the same heuristic. */
-    static Command pick(List<Command> offered) {
+    /**
+     * Public so other test packages can reuse the same heuristic — {@code host}'s own concurrency
+     * and read-consistency tests, and (persistence P2) the {@code persistence} package's
+     * database-backed journal tests, which drive real games through {@code GameHost} exactly the
+     * way {@code DurableJournalTest} does. Widened from package-private for that reason alone; the
+     * heuristic itself is unchanged.
+     */
+    public static Command pick(List<Command> offered) {
         for (Command c : offered) {
             if (c instanceof Command.PassBuildStep) {
                 return c;

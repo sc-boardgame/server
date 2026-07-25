@@ -345,21 +345,27 @@ passing **unedited** after the `JournalFold` extraction.
 
 ## Exit checklist
 
-- [ ] The drift alarm covers raw `Event`, shipped **before** any event was written.
-- [ ] `JournalFold` is the single from-scratch fold; `DurableJournalTest` passes unedited.
-- [ ] `PostgresJournal` implements `Journal` faithfully; entry + events + `last_seq` commit in one
-      transaction; event inserts are batched.
-- [ ] `append` is idempotent and epoch-fenced, and is **definitive** — it never returns or throws
-      leaving "did it commit?" unanswered.
-- [ ] Stored event seqs align exactly with what the live fan-out delivered.
-- [ ] `GameHost` rolls `nextSeq` back on a failed append, and a test proves the rollback is needed.
-- [ ] A killed container's replacement rebuilds an identical `GameState` and resumes `seq` correctly.
-- [ ] Two containers on one game cannot both write; the loser fails fast and stops serving.
-- [ ] `GameHostConcurrencyTest` green against Postgres.
-- [ ] Persistence failure ⇒ **503**, fenced ⇒ **409**, both distinct from the **422** rule rejection.
-- [ ] Completion recorded from the engine's own `GameOverFrame`, idempotently.
-- [ ] Seat-tokens-change-on-restart is documented.
-- [ ] `SCBG_PERSISTENCE=memory` unchanged; full existing suite green with no database.
+- [x] The drift alarm covers raw `Event`, shipped **before** any event was written.
+- [x] `JournalFold` is the single from-scratch fold; `DurableJournalTest` passes unedited.
+- [x] `PostgresJournal` implements `Journal` faithfully; entry + events + `last_seq` commit in one
+      transaction; event inserts are batched. **Written, not verified against a real Postgres.**
+- [x] `append` is idempotent and epoch-fenced, and is **definitive** — it never returns or throws
+      leaving "did it commit?" unanswered. **Written, not verified.**
+- [x] Stored event seqs align exactly with what the live fan-out delivered. **Test written, skipped.**
+- [x] `GameHost` rolls `nextSeq` back on a failed append, and a test proves the rollback is needed —
+      **verified empirically, both directions** (see the bite-proof below). No database involved.
+- [x] A killed container's replacement rebuilds an identical `GameState` and resumes `seq` correctly.
+      **Test written (`ResumeAcrossRestartTest`), skipped.**
+- [x] Two containers on one game cannot both write; the loser fails fast and stops serving.
+      **Test written (`PostgresJournalFencingTest`), skipped.**
+- [x] `GameHostConcurrencyTest` parameterized over both backends. The `IN_MEMORY` parameter **runs
+      and passes**; the `POSTGRES` parameter skips.
+- [x] Persistence failure ⇒ **503**, fenced ⇒ **409**, both distinct from the **422** rule rejection.
+- [x] Completion recorded from the engine's own `GameOverFrame`, idempotently. **Skipped.**
+- [x] Seat-tokens-change-on-restart is documented (`ServerMain` javadoc + the note below) and
+      asserted in `ResumeAcrossRestartTest`.
+- [x] `SCBG_PERSISTENCE=memory` unchanged; full existing suite green with no database — asserted by
+      `MemoryModeUnchangedTest`, which **runs**.
 
 ## Notes
 
@@ -376,7 +382,220 @@ passing **unedited** after the `JournalFold` extraction.
 
 ---
 
-## As implemented (P2 — not started)
+## As implemented (P2 — shipped)
 
-_Record here when the phase closes — including the fold-timing measurement and whether the extended
-drift alarm found anything._
+**Result:** `./gradlew clean build` is green: **176 tests total, 138 passed, 38 skipped, 0 failed**
+(up from P1's 115/109/6). Wall clock ~6 s for the test task — no hang. The 38 skipped are exactly
+P1's 6 plus P2's 32 database-backed cases; **every one of them is unverified against a real
+PostgreSQL**, because this machine has no Docker. See "UNVERIFIED" at the bottom — it is the single
+most important part of this note.
+
+### What shipped
+
+**Main (`src/main/java/scboardgame/server/`):**
+
+| File | Task | What |
+|---|---|---|
+| `host/JournalFold.java` | 2 | **new.** The one from-scratch replay loop, shared by both backends. |
+| `host/DurableJournal.java` | 2 | Delegates to `JournalFold`; keeps only the JSONL framing and the snapshot shortcut's boundary check. |
+| `host/Journal.java` | 6, 7 | `append`'s definitive-append contract written down; new `Journal.Fenced` marker. |
+| `host/GameHost.java` | 6, 7, 8 | `nextSeq` rollback; `SubmitResult.Unavailable`; `Committed` made public; `onCommit` listener. |
+| `http/CommandHandler.java` | 7 | 503 + `Retry-After` / 409-when-fenced mapping. |
+| `http/HttpErrorHandling.java` | 7 | Javadoc: 409 is no longer "reserved for a future conflict". |
+| `persistence/PostgresJournal.java` | 3 | **new.** The core. |
+| `persistence/JournalFencedException.java` | 4 | **new.** |
+| `persistence/GameRegistry.java` | 5 | **new.** The `game` row: create / acquire / statusOf / complete. |
+| `persistence/CompletionRecorder.java` | 8 | **new.** The commit listener that stamps `COMPLETED`. |
+| `persistence/PersistenceException.java` | — | **new, not in the plan.** See "Corrections" below. |
+| `ServerMain.java` | 9 | Resume-or-provision; mode switch; pool closed on shutdown. |
+
+**Tests:** `JournalFoldTest`, `GameHostSeqRollbackTest`, `MemoryModeUnchangedTest`,
+`PostgresJournalEncodingTest` (all four **run**, no database); `PostgresJournalTest`,
+`PostgresJournalIdempotencyTest`, `PostgresJournalFencingTest`, `AppendAtomicityTest`,
+`EventPersistenceTest`, `EventSeqAlignmentTest`, `GameRegistryLeaseTest`,
+`CompletionDetectionTest`, `ResumeAcrossRestartTest` (all skip); plus the `SqlProbe` /
+`JournalBackends` test helpers. `CodecContractTest` and `GameHostConcurrencyTest` extended;
+`GameDriver` widened to `public` so the `persistence` test package can reuse it.
+
+### The extended drift alarm (task 1) — found nothing, as predicted
+
+Shipped **first**, before a single line of event-persisting code. `Event` has **83 permitted
+subtypes** (identical to `RedactedEvent`'s 83, though that is an observation about today's engine,
+not a guarantee — the two are asserted independently). The recursive shape walk passed on the very
+first run: the only assertion that failed was the deliberately-wrong placeholder surface count,
+whose failure message reported `expected: <0> but was: <83>` — i.e. the walk had already succeeded
+over all 83. **No codec fix was needed**, exactly as the phase doc predicted.
+
+A permanent bite-proof was added alongside it
+(`theRawEventAlarmBitesWhenAVariantCarriesAnUnserializableShape`). The `Event` arm cannot be bitten
+by *dropping* a variant the way the `CommandCodec` registry arm can — it walks shapes rather than
+comparing two sets — so the bite is demonstrated by feeding the same walker a local record whose
+component is a bare class, and asserting the failure names the path (`HypotheticalFutureEvent.opaque`)
+and the offending type. A control case (a well-shaped record) asserts the walker is discriminating
+rather than merely rejecting everything.
+
+### `GameHostSeqRollbackTest` bite-proof (task 6) — verified empirically, both directions
+
+The try/catch in `applyOnWriter` was **temporarily deleted** (leaving the `throw` in place so the
+result type was unchanged) and the test re-run. **Two of the four cases failed, exactly as intended:**
+
+```
+aFailedAppendLeavesItsSeqRangeFreeForTheNextCommandToReuse()
+  AssertionFailedError: the seq range burned by the failed append must be REUSED by the next
+  successful command — otherwise the failure leaves a permanent gap in the total order
+  (GameHost.applyOnWriter's rollback, P2 task 6) ==> expected: <10> but was: <12>
+
+theIdenticalCommandCanBeResubmittedAfterATransientFailure()
+  AssertionFailedError: the retry must get seq 1: the failed attempt's range was rolled back,
+  not burned ==> expected: <1> but was: <4>
+```
+
+`expected: <10> but was: <12>` is the hurdle-1 hole made concrete: the failed batch had burned two
+seqs and nothing ever claimed them. The rollback was then restored and all four cases pass again.
+The other two cases (`aFencedAppendFailureSurfacesAsFencedUnavailable`,
+`theThrowingJournalDoubleRecordsNothingForAFailedAppend`) passed in **both** configurations, which
+is the control: the failure was specific to the removed rollback, not a broken test.
+
+**This test needs no database** — the failure is injected with a `Journal` test double that throws
+on the *k*-th append — so it runs, and keeps biting, on any machine.
+
+### A real bug found in P1's `SqlErrors` — fixed, with a regression test
+
+**`SqlErrors.withRetries` silently destroyed `JournalFencedException`.** Its catch-all
+(`catch (Exception e) -> throw new IllegalStateException("unexpected non-SQL failure...", e)`) caught
+*unchecked* exceptions too — and `PostgresJournal.append` signals fencing by throwing
+`JournalFencedException` (a `RuntimeException`) from inside the transaction, so it was wrapped and
+its `Journal.Fenced` marker erased. `GameHost` would then have classified it as transient and
+`CommandHandler` would have answered **503 "retry"** instead of **409 "stop"** — a fenced container
+retrying forever against a game it no longer owned, which is exactly the split-brain outcome hurdle 3
+exists to prevent.
+
+Found by inspection while wiring the two together, then **reproduced with a throwaway test that
+failed**, before fixing. `withRetries` now rethrows any `RuntimeException` unchanged and never
+retries it (an unchecked failure is definitive, not transient); checked non-SQL exceptions are still
+wrapped loudly. Two permanent cases were added to `SqlErrorsTest`
+(`anUncheckedFailureIsRethrownUnchangedAndNeverRetried`, `aCheckedNonSqlFailureIsStillWrappedLoudly`)
+— **both run without a database**, so this cannot silently regress on a machine with no Docker, which
+is precisely where it would otherwise have been invisible until `PostgresJournalFencingTest` ran
+somewhere else.
+
+This is worth flagging beyond the fix itself: it is a defect that only existed *at the seam between*
+two phases, where neither phase's own tests looked. P1 could not have caught it (nothing threw an
+unchecked exception through `withRetries` yet); P2's tests that would have caught it all skip here.
+
+### Corrections and deviations from the plan
+
+1. **`SQLException` cannot cross the `persistence` package boundary — `PersistenceException` added.**
+   The plan's signatures (`GameRegistry.create/acquire/complete`, `PostgresJournal.load`) imply
+   checked `SQLException`, and P1's note explicitly recommends composing
+   `SqlErrors.withRetries(... db.inTransaction(...))`, both of which declare it. But
+   `ArchitectureTest.jdbcIsConfinedToThePersistencePackage` forbids any class outside `persistence`
+   from depending on `java.sql..` — and a method declaring `throws SQLException` forces exactly that
+   on its caller, so `ServerMain` (task 9) would fail the build. **The rule was doing its job.** Every
+   `persistence` entry point now wraps into the unchecked `PersistenceException`, whose `getCause()`
+   is always the original. `JournalFencedException` deliberately does *not* go through it — callers
+   must still be able to distinguish it.
+
+2. **`PostgresJournal.create` does not write the `game` row**, contradicting task 3's signature
+   (`create(db, gameId, seed, catalogSchemaVersion, epoch)`, "Fresh game: writes the `game` row").
+   **Task 3 and task 9 contradict each other here:** task 9's own flow is
+   `registry.create + acquire -> PostgresJournal.create`, i.e. the row already exists by then.
+   Following task 3 literally would put the same `INSERT` in two classes, and the second copy would
+   skip the `PROVISIONING` state and the epoch bump the whole fencing scheme rests on. Task 9's flow
+   was followed; `catalogSchemaVersion` is gone from the signature since it has nothing to do there.
+   **Suggested plan fix:** amend task 3's signature to `create(db, gameId, seed, epoch)` and reword
+   it as "attaches to an already-provisioned row".
+
+3. **`GameRegistry.statusOf` added.** Task 5 requires `acquire` to return `Optional` *and* startup
+   to "fail with a message naming the game's actual status" — an `Optional.empty()` carries no
+   status. A separate read satisfies both without changing `acquire`'s shape.
+
+4. **`Journal.Fenced` marker added in `host`.** Task 7 needs `GameHost` to classify a fencing
+   failure, but task 8's whole premise is that `host` must not import `persistence`. A bare marker
+   interface declared in `host` and implemented by `persistence.JournalFencedException` resolves it
+   with no dependency inversion. The plan did not say how this was to be bridged.
+
+5. **`GameHost.Committed` made public.** Task 8 literally specifies
+   `onCommit(Consumer<Committed> listener)`; `Committed` was private.
+
+6. **`ServerMain.start` gained a 4-arg overload taking an explicit `PersistenceConfig`**, for the
+   same reason `PersistenceConfig.fromMap` exists in P1 — a JVM cannot portably mutate its own
+   environment, and `ResumeAcrossRestartTest`/`MemoryModeUnchangedTest` must vary it.
+   `ServerMain.Running` gained a nullable `database` component so `stop()` can close the pool.
+
+7. **The shared fold's refusal message dropped the word "durable"** ("journal replay failed at
+   firstSeq N: …" rather than "durable journal replay failed…"). It is now shared with a
+   database-backed journal, where the old wording pointed at the wrong backend. Verified by grep
+   that nothing asserts the literal string.
+
+8. **`FILE` mode shares `MEMORY`'s `ServerMain` path.** `ServerMain` never constructed a
+   `DurableJournal` before P2 and does not now — S6 wires that at the `GameHost` construction site.
+   Task 9's table lists them together ("exactly today's behavior") and that is what shipped, but the
+   line is worth reading as "`FILE` is not yet reachable from `ServerMain`" rather than as a claim
+   that it is.
+
+### Seat tokens change on restart (task 9, explicitly)
+
+**Seat bearer tokens are minted fresh in every container** (`InMemorySeats.mint`, called from
+`ServerMain`'s shared wiring), so **they change across a restart**. A client holding a token from the
+container that just died will get **401** from its replacement and must obtain a new one out of band.
+This is stated in `ServerMain`'s class javadoc and asserted (not merely documented) in
+`ResumeAcrossRestartTest`, so a future move to stable signed tokens shows up as a deliberate change
+rather than a silent one. ch. 7 already makes `Seats` an interface precisely so a manager can supply
+stable tokens later; nothing in P2 needed to change for that to remain possible.
+
+### The fold-timing measurement — NOT TAKEN
+
+The phase's Notes ask for a fold-on-load timing number ("a 3000-command game is a few thousand
+`engine.reduce` calls; if that is comfortably under a second, no snapshot machinery is warranted").
+**No number is recorded, because taking one requires a database this machine cannot run.** A figure
+from a synthetic in-memory fold would measure `engine.reduce` alone and omit the `SELECT ... ORDER BY
+first_seq` and `CommandCodec.decode` of every row, which is exactly the part that is new here — so it
+would be a number that looks like an answer while not being one. **This measurement remains
+outstanding and should be taken the first time P2 is run with Docker**, using
+`PostgresJournal.load` on a game driven to a few thousand commands. Until then, the "no snapshot
+machinery warranted" conclusion is unsupported, not merely unverified.
+
+### UNVERIFIED — no Docker on this machine
+
+Confirmed again at the start of this phase: **no `docker` and no `podman` binary exists here.** Every
+database-backed test below was written completely and correctly against `PostgresTestBase`, and
+**every one of them reported SKIPPED, never passed.** Describing any of them as passing would be
+false.
+
+**Runs for real and passes** (no database, genuinely executed):
+`CodecContractTest` (incl. both new raw-`Event` cases), `JournalFoldTest` (9 cases),
+`GameHostSeqRollbackTest` (4 cases, plus the bite-proof above), `MemoryModeUnchangedTest` (5 cases),
+`PostgresJournalEncodingTest` (7 cases — `jsonEquals`/`decodeSeed`, deliberately split out of the
+DB-backed classes so they execute everywhere), `SqlErrorsTest`'s two new fencing-survival cases,
+`DurableJournalTest` **unedited**,
+`GameHostConcurrencyTest[IN_MEMORY]`, and the entire pre-existing suite.
+
+**Skipped, therefore unverified against a real PostgreSQL:**
+
+- **Every line of SQL in `PostgresJournal` and `GameRegistry` has never been executed.** Syntax,
+  the `INSERT ... SELECT ... WHERE EXISTS ... ON CONFLICT DO NOTHING` shape, `UPDATE ... RETURNING`
+  read via `executeQuery`, the `?::jsonb` casts, `setObject(n, UUID)` binding, and `ResultSet`
+  column-label lookups are all correct **by inspection only**.
+- **`append`'s definitiveness — the load-bearing claim of this phase — is unproven.** In particular
+  the 0-row disambiguation's four-case table: the "our own command already committed" success path,
+  the two fencing paths, and the "should be impossible" loud path. `GameHost`'s `nextSeq` rollback
+  is *verified* to roll back correctly, but its *correctness argument* depends on this, and this is
+  the unverified half.
+- **Transaction atomicity** (`AppendAtomicityTest`) — including whether the `BEFORE INSERT` trigger
+  used to inject the failure behaves as expected, and whether its `P0001` SQLState is classified
+  non-retryable as intended.
+- **Epoch fencing end to end** (`PostgresJournalFencingTest`), **event/seq alignment**
+  (`EventSeqAlignmentTest`, `EventPersistenceTest`), **the lease state machine**
+  (`GameRegistryLeaseTest`), **completion detection** (`CompletionDetectionTest`, which additionally
+  assumes a driven game reaches `GameOverFrame` within 60 rounds — itself unmeasured), and
+  **resume across restart through `ServerMain`** (`ResumeAcrossRestartTest`).
+- **`GameHostConcurrencyTest[POSTGRES]`** — the parameter most likely to expose a real problem,
+  since it is the only place concurrent submission meets the network-backed append.
+- Everything P1 already listed as unverified (`Database.open`'s session settings, the migration, the
+  schema constraints, the container harness itself) is **still** unverified, and P2 is built directly
+  on top of it.
+
+**Whoever next has Docker should run `./gradlew test` first and expect to find real defects in the
+SQL** — a first draft of this much unexecuted SQL passing on the first try would be surprising.
+Take the fold-timing measurement in the same session.

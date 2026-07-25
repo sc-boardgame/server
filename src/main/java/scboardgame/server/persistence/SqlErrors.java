@@ -95,11 +95,24 @@ public final class SqlErrors {
                 LOG.warn("retrying {} after SQLState {} (attempt {}/{}, waiting {} ms): {}",
                         operation, e.getSQLState(), attempt, MAX_ATTEMPTS, backoffMs, e.getMessage());
                 sleep(backoffMs);
+            } catch (RuntimeException e) {
+                // Rethrown UNCHANGED, and never retried. Wrapping an already-unchecked exception
+                // would add nothing and destroy its type — which P2 proved is not hypothetical:
+                // `PostgresJournal.append` signals a fencing failure by throwing
+                // `JournalFencedException` (a RuntimeException) from inside the transaction, and an
+                // earlier version of this method wrapped it in IllegalStateException. That erased
+                // the `Journal.Fenced` marker `GameHost` classifies on, so a fenced container would
+                // have been told "transient, retry" (HTTP 503) instead of "another writer owns this
+                // game, stop" (HTTP 409) — and would have retried forever against a game it no
+                // longer owned. Not retrying is equally deliberate: an unchecked exception from
+                // `work` is a definitive logic failure, not a transient fault.
+                throw e;
             } catch (Exception e) {
-                // Callable<T>#call() is declared to throw any Exception, but every real caller in
-                // this codebase only ever throws SQLException from `work`. Surfacing anything else
-                // as an unchecked failure (rather than silently swallowing it) makes a future
-                // misuse of this method loud instead of mysterious.
+                // Callable<T>#call() is declared to throw any Exception; SQLException and unchecked
+                // exceptions are handled above, so anything reaching here is a checked exception
+                // this codebase never throws from `work`. Surfacing it as an unchecked failure
+                // (rather than silently swallowing it) makes a future misuse loud instead of
+                // mysterious.
                 throw new IllegalStateException(
                         "unexpected non-SQL failure during " + operation, e);
             }

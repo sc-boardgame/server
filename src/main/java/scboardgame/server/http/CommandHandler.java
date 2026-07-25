@@ -26,7 +26,9 @@ import scboardgame.server.host.GameHostRegistry;
  *       orthogonal to engine legality);
  *   <li>{@link GameHost#submit(PlayerId, Command)}: {@code Accepted} → 200 + the caller's own
  *       redacted events, each tagged with its {@code seq}; {@code Refused} → 422 + {@link
- *       OutboundJson#rejectionEnvelope} (carries the governing {@code RuleId}).
+ *       OutboundJson#rejectionEnvelope} (carries the governing {@code RuleId}); {@code Unavailable}
+ *       → 503 + {@code Retry-After}, or 409 when fenced (persistence P2 — see
+ *       {@link #respondUnavailable}).
  * </ol>
  *
  * <p><b>Response shape (200):</b> {@code {"apiVersion":1,"events":[{"seq":<long>,"event":<kind-
@@ -34,8 +36,13 @@ import scboardgame.server.host.GameHostRegistry;
  * nested {@code eventEnvelope} per entry (that shape is reserved for the S4 SSE stream, where each
  * delivery travels alone and needs its own envelope).
  *
- * <p><b>409 vs 422:</b> 409 is reserved for a genuine future state-conflict (none exists yet); an
- * engine rule refusal is always 422 Unprocessable Entity, per the phase doc's recommendation.
+ * <p><b>409 vs 422 vs 503.</b> An engine rule refusal is always 422 Unprocessable Entity, per the
+ * phase doc's recommendation. 409 — reserved through S6 for "a genuine future state-conflict" — is
+ * now spent on exactly that: persistence P2's fencing failure, where another container has taken
+ * ownership of this game and no retry against this process can ever succeed. 503 is the transient
+ * durability failure. All three must stay clearly distinct: telling a client its legal move was
+ * illegal (422) when the real problem was the database is actively misleading, and telling it to
+ * retry (503) when it has been fenced is an infinite loop.
  *
  * <p><b>S6:</b> resolves the live {@code (GameHost, Seats)} pair from {@link GameHostRegistry}
  * fresh on every request (one {@link GameHostRegistry#current()} read per request, so a request is
@@ -44,6 +51,13 @@ import scboardgame.server.host.GameHostRegistry;
  * command land against it, with no server restart.
  */
 public final class CommandHandler {
+
+    /**
+     * The {@code Retry-After} hint on a 503. Short on purpose: the failure modes this covers are a
+     * lost connection or a failover, both of which typically clear in well under a second, and the
+     * game is turn-based — a client waiting 2 s to re-send is imperceptible to a human player.
+     */
+    private static final int RETRY_AFTER_SECONDS = 2;
 
     private final GameHostRegistry registry;
 
@@ -73,6 +87,34 @@ public final class CommandHandler {
         switch (session.host().submit(seat, command)) {
             case GameHost.Accepted accepted -> ctx.status(200).json(acceptedBody(accepted));
             case GameHost.Refused refused -> ctx.status(422).json(OutboundJson.rejectionEnvelope(refused.rejection()));
+            case GameHost.Unavailable unavailable -> respondUnavailable(ctx, unavailable);
+        }
+    }
+
+    /**
+     * The P2 durability-failure mapping (persistence/plan.md P2 task 7). Both statuses tell the
+     * client the command was <em>not</em> applied and was never illegal — deliberately never 422,
+     * which would claim the engine rejected a perfectly legal move.
+     *
+     * <ul>
+     *   <li><b>503 + {@code Retry-After}</b> for a transient failure: the journal could not reach
+     *       its store this time. The identical command is safe to resend — {@code append} is
+     *       idempotent and definitive, so nothing partial was left behind.
+     *   <li><b>409</b> for {@code fenced}: another container has taken over this game. Retrying
+     *       against <em>this</em> process will never succeed, so it must not look retryable; the
+     *       client needs to be redirected to whoever now owns the game.
+     * </ul>
+     */
+    private static void respondUnavailable(Context ctx, GameHost.Unavailable unavailable) {
+        ObjectNode body = OutboundJson.mapper().createObjectNode();
+        body.put("apiVersion", OutboundJson.API_VERSION);
+        body.put("error", unavailable.reason());
+        body.put("retryable", !unavailable.fenced());
+        if (unavailable.fenced()) {
+            ctx.status(409).json(body);
+        } else {
+            ctx.header("Retry-After", String.valueOf(RETRY_AFTER_SECONDS));
+            ctx.status(503).json(body);
         }
     }
 
