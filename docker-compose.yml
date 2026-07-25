@@ -1,0 +1,64 @@
+services:
+  postgres:
+    # Major version must match src/test/.../persistence/PostgresTestBase.java's POSTGRES_IMAGE —
+    # the DB-backed test suite is only a meaningful gate on what this file actually deploys if
+    # both pin the same major version. build.gradle.kts's Flyway pin (10.20.1) already supports
+    # PostgreSQL 17 (verified against Flyway's own release notes: "Support PostgreSQL 17" shipped
+    # in 10.20.0, two patch releases prior), so 17 was kept here rather than pinning down to 16 —
+    # see persistence/phases/p3-containerization.md's "As implemented" note, correction 4.
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-scboardgame}
+      POSTGRES_USER: ${POSTGRES_USER:-scboardgame}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-scboardgame}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-scboardgame} -d ${POSTGRES_DB:-scboardgame}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  server:
+    build:
+      # The context is the PARENT directory of this file — see server/Dockerfile's build-context
+      # note. Run `docker compose up` from sc-boardgame/ (this file's own directory is server/,
+      # and Compose resolves relative `context:` paths against the compose file's location).
+      context: ..
+      dockerfile: server/Dockerfile
+      # Context trimming comes from server/Dockerfile.dockerignore (BuildKit's per-Dockerfile
+      # ignore-file, colocated with the Dockerfile), NOT a plain .dockerignore — see that file's
+      # header comment. Requires BuildKit, the default builder for `docker compose build` today.
+    depends_on:
+      # `condition: service_healthy`, not a bare `depends_on` — Postgres accepts TCP connections
+      # seconds before it's ready to serve, and a bare depends_on only waits for the container to
+      # start. Without this the server would fail its startup DB check and exit.
+      postgres:
+        condition: service_healthy
+    environment:
+      SCBG_PERSISTENCE: postgres
+      SCBG_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-scboardgame}
+      SCBG_DB_USER: ${POSTGRES_USER:-scboardgame}
+      SCBG_DB_PASSWORD: ${POSTGRES_PASSWORD:-scboardgame}
+      # Compose is the single-instance dev setup, so this instance owns the schema — deliberately
+      # different from the manager-driven deployment, where containers run `validate` and
+      # something else migrates (persistence/plan.md §8).
+      SCBG_DB_MIGRATE: "true"
+      SCBG_PORT: "7070"
+      SCBG_ADMIN_TOKEN: ${SCBG_ADMIN_TOKEN:-dev-admin-token}
+      # SCBG_GAME_ID is deliberately unset: the server provisions a fresh game on every start with
+      # no id pinned (plan.md §5, standalone path). Combined with `restart: unless-stopped`, a
+      # crash produces a NEW game rather than resuming the old one — this is not data loss, the
+      # old game's rows are untouched in `pgdata`, but nothing points a subsequent process back at
+      # them. Set SCBG_GAME_ID to a fixed UUID (and provision the `game` row yourself first, or
+      # let a first run mint one and reuse the id it prints) to resume the same game across
+      # restarts. See README.md's "Run with Docker" section.
+    ports:
+      - "${SCBG_PORT:-7070}:7070"
+    restart: unless-stopped
+
+volumes:
+  pgdata:

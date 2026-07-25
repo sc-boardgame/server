@@ -59,6 +59,11 @@ dependencies {
     implementation("org.slf4j:slf4j-api:2.0.17")
     implementation("org.postgresql:postgresql:42.7.7")
     implementation("com.zaxxer:HikariCP:5.1.0")
+    // 10.20.1 already supports PostgreSQL 17 — Flyway's own release notes list "Support
+    // PostgreSQL 17" under 10.20.0 (2024-10-16)'s "Database compatibility" section, two patch
+    // releases before this pin, so no bump is needed to match server/docker-compose.yml's
+    // postgres:17-alpine (P3, verified against Flyway's release notes, not merely assumed —
+    // see persistence/phases/p3-containerization.md's "As implemented" note, correction 4).
     implementation("org.flywaydb:flyway-core:10.20.1")
     runtimeOnly("org.flywaydb:flyway-database-postgresql:10.20.1")
 

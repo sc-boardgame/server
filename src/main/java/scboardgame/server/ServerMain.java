@@ -58,9 +58,18 @@ import scboardgame.server.stream.SseChannel;
  * SseChannel} are <em>not</em> registry-aware yet (see {@link GameHostRegistry}'s own note) —a
  * documented, deliberately out-of-scope follow-up.
  *
- * <p>{@code main} defaults to port {@value #DEFAULT_PORT} (overridable via {@code args[0]}) and
- * prints each seat's bearer token plus the admin token to stdout once at startup — today's only way
- * a human/client obtains either, since there is no token-issuance endpoint in this phase.
+ * <p>{@code main} defaults to port {@value #DEFAULT_PORT} and prints each seat's bearer token plus
+ * the admin token to stdout once at startup — today's only way a human/client obtains either, since
+ * there is no token-issuance endpoint in this phase.
+ *
+ * <p><b>Container configuration (P3).</b> Two values are settable by environment so a manager or
+ * {@code docker-compose.yml} can configure a container without touching its command line: {@code
+ * SCBG_PORT} (precedence {@code args[0]} &gt; {@code SCBG_PORT} &gt; {@value #DEFAULT_PORT} — see
+ * {@link #resolvePort}) and {@code SCBG_ADMIN_TOKEN} (used verbatim if set and non-blank, so a
+ * manager knows the token without scraping stdout; otherwise a fresh 256-bit token is minted exactly
+ * as before — see {@link #resolveAdminToken}). Both resolution functions are pure and exercised
+ * directly by {@code ServerMainConfigResolutionTest} without mutating the real process environment
+ * (the same seam idiom as {@link PersistenceConfig#fromMap}).
  *
  * <p><b>Persistence (P2).</b> {@link PersistenceConfig#mode()} selects how the game is stored, and
  * {@link PersistenceConfig.Mode#MEMORY} — the default when {@code SCBG_PERSISTENCE} is unset — is
@@ -82,8 +91,14 @@ import scboardgame.server.stream.SseChannel;
  */
 public final class ServerMain {
 
-    /** The default listening port when none is given on the command line. */
+    /** The default listening port when none is given on the command line or {@code SCBG_PORT}. */
     public static final int DEFAULT_PORT = 7070;
+
+    /** Container-facing port override (P3 task 3) — consulted only when {@code args} is empty. */
+    private static final String PORT_ENV = "SCBG_PORT";
+
+    /** Container-facing admin-token override (P3 task 3) — used verbatim when set and non-blank. */
+    private static final String ADMIN_TOKEN_ENV = "SCBG_ADMIN_TOKEN";
 
     private static final SecureRandom ADMIN_TOKEN_RANDOM = new SecureRandom();
 
@@ -91,7 +106,7 @@ public final class ServerMain {
     }
 
     public static void main(String[] args) {
-        int port = args.length > 0 ? Integer.parseInt(args[0]) : DEFAULT_PORT;
+        int port = resolvePort(args, System.getenv(PORT_ENV));
         long seed = System.nanoTime();
         Running running = start(port, seed);
 
@@ -293,7 +308,7 @@ public final class ServerMain {
         Seats seats = InMemorySeats.mint(players);
         GameHostRegistry registry = new GameHostRegistry(
                 new GameHostRegistry.Session(host, seats, players, ruleset, gameId));
-        String adminToken = newAdminToken();
+        String adminToken = resolveAdminToken(System.getenv(ADMIN_TOKEN_ENV));
 
         // Javalin 7's routing surface is `JavalinConfig.routes` (a `JavalinDefaultRoutingApi`),
         // reached only from inside `Javalin.create(config -> ...)` — not chained off the
@@ -311,8 +326,46 @@ public final class ServerMain {
         return new Running(app, registry, adminToken, db);
     }
 
+    /**
+     * Port precedence (P3 task 3): {@code args[0]} overrides {@code SCBG_PORT}, which overrides
+     * {@link #DEFAULT_PORT}. A blank/absent {@code envPort} is treated as absent rather than as a
+     * parse error, since an empty string is how some container orchestration surfaces "unset."
+     *
+     * <p>Pure and total over its inputs (never touches {@link System#getenv()} itself) so it can be
+     * exercised directly by {@code ServerMainConfigResolutionTest} without mutating the process
+     * environment.
+     *
+     * @throws NumberFormatException if {@code args[0]} or {@code envPort} is non-blank and not a
+     *         valid integer — the same failure mode {@code Integer.parseInt(args[0])} always had.
+     */
+    static int resolvePort(String[] args, String envPort) {
+        if (args.length > 0) {
+            return Integer.parseInt(args[0]);
+        }
+        if (envPort != null && !envPort.isBlank()) {
+            return Integer.parseInt(envPort.trim());
+        }
+        return DEFAULT_PORT;
+    }
+
+    /**
+     * Admin-token precedence (P3 task 3): {@code SCBG_ADMIN_TOKEN}, used verbatim, if set and
+     * non-blank — a manager then knows the token without scraping stdout — otherwise a freshly
+     * minted token exactly as before P3. A blank env value is treated as absent (never returned as
+     * the token) so a misconfigured-but-present empty variable can't silently weaken auth to "no
+     * token required in practice."
+     *
+     * <p>Pure over its input for the same test-seam reason as {@link #resolvePort}.
+     */
+    static String resolveAdminToken(String envToken) {
+        if (envToken != null && !envToken.isBlank()) {
+            return envToken;
+        }
+        return mintAdminToken();
+    }
+
     /** 256 bits of {@link SecureRandom}, URL-safe base64-encoded — same shape/strength as a seat token (S3's {@code InMemorySeats}). */
-    private static String newAdminToken() {
+    private static String mintAdminToken() {
         byte[] bytes = new byte[32];
         ADMIN_TOKEN_RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);

@@ -1,0 +1,12 @@
+#!/bin/sh
+# Container HEALTHCHECK (persistence/plan.md P3 task 3). The `application` Gradle plugin copies
+# everything under src/dist/ verbatim into build/install/sc-board-game-server/, so this lands at
+# bin/healthcheck next to the generated `sc-board-game-server` launcher script.
+#
+# Exit 0 iff the server answers its own health endpoint; any other outcome (connection refused,
+# non-2xx, timeout) is a non-zero exit, which is what `docker inspect`/`docker compose ps` report
+# as "unhealthy".
+#
+# Requires curl, which the runtime image installs explicitly (see server/Dockerfile) rather than
+# assuming the eclipse-temurin base ships it.
+exec curl -fsS "http://127.0.0.1:${SCBG_PORT:-7070}/api/health" >/dev/null

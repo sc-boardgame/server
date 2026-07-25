@@ -45,6 +45,44 @@ change. Later engine milestones are expected to land the same way.
 starts the server. Engine linkage is a Gradle composite build that locates `../rulesEngine` by
 walking up ancestor directories (works from a sibling checkout or a nested worktree).
 
+## Run with Docker
+
+The server also ships as a container, with a `docker-compose.yml` that stands up PostgreSQL
+alongside it so the game is durably persisted (`docs/implementation/persistence/plan.md`).
+
+```bash
+cd server
+cp .env.example .env        # edit POSTGRES_PASSWORD / SCBG_ADMIN_TOKEN if you care
+docker compose up --build
+```
+
+**Build context is the parent directory, not `server/`.** `settings.gradle.kts` locates the
+`rulesEngine` sibling checkout by walking up ancestor directories, so a Docker build whose context
+is `server/` alone fails at Gradle configuration time before compiling anything — there is no
+ancestor containing `rulesEngine/` to find. `docker-compose.yml` already sets `context: ..` for
+you; if you build the image directly rather than through Compose, run it from the parent
+directory that holds both `server/` and `rulesEngine/`:
+
+```bash
+cd ..    # sc-boardgame/, containing both server/ and rulesEngine/
+docker build -f server/Dockerfile -t sc-board-game-server .
+```
+
+Once it's up:
+
+- `curl localhost:7070/api/health` — should return `200`.
+- **Seat tokens and the admin token print to stdout on startup**, same as running locally — get
+  them with `docker compose logs server`.
+- `SCBG_GAME_ID` is deliberately left unset by `docker-compose.yml`: the server provisions a
+  **fresh game every time it starts** with no id pinned (persistence plan.md §5, standalone path).
+  Combined with `restart: unless-stopped`, that means a crash produces a *new* game, not a resumed
+  one — the old game's rows are still sitting in the `pgdata` volume, but nothing points a new
+  process back at them. This is expected behavior, not data loss. To resume the *same* game across
+  restarts, pin `SCBG_GAME_ID` to a fixed UUID in `.env` (the id a first run prints at startup
+  works) before restarting the `server` service.
+- `docker compose down && docker compose up` keeps your data — it lives in the `pgdata` named
+  volume, not in the container's writable layer. `docker compose down -v` deletes it.
+
 ## Documents
 
 - [`docs/api-reference.md`](docs/api-reference.md) — the network API reference for building a UI: every HTTP endpoint, the SSE event stream and its `Last-Event-ID` reconnect, the JSON encoding of engine types, and auth.

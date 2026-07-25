@@ -1,0 +1,46 @@
+# NAMED "Dockerfile.dockerignore", NOT ".dockerignore" — this is deliberate, not a typo.
+#
+# `docker build -f server/Dockerfile .` (run from sc-boardgame/, the parent build context) reads
+# a plain `.dockerignore` ONLY from the ROOT of the build context — i.e. sc-boardgame/.dockerignore
+# — regardless of where -f points. A `.dockerignore` sitting next to the Dockerfile in `server/`
+# is silently never read for this build; that was this file's original name/location and it was
+# an inert no-op. sc-boardgame/ also is not a git repository at all (verified), so a context-root
+# .dockerignore cannot be committed by this repo in the first place.
+#
+# BuildKit's fix is exactly this: a Dockerfile-specific ignore-file, named
+# "<dockerfile-name>.dockerignore" and placed IN THE SAME DIRECTORY AS THE DOCKERFILE (here,
+# server/), which takes precedence over any root .dockerignore and is looked up relative to the
+# Dockerfile's own path as passed to -f — so it travels with server/Dockerfile inside this repo's
+# checkout with no operator action required. Requires BuildKit, which is the default builder for
+# `docker build` (Docker Engine 23.0+) and for `docker compose build` (Compose v2) — not supported
+# by the legacy pre-BuildKit builder (`DOCKER_BUILDKIT=0`), which only ever reads a context-root
+# `.dockerignore` and would need one created manually at sc-boardgame/.dockerignore (outside any
+# git repo this worktree can commit to) to get the same effect.
+# Source: https://docs.docker.com/build/building/context/#dockerignore-files —
+#   "the build client looks for a file named .dockerignore in the root directory of the context"
+#   and, for the Dockerfile-specific variant, "Place your ignore-file in the same directory as the
+#   Dockerfile, and prefix the ignore-file with the name of the Dockerfile" (their own example
+#   shows Dockerfiles living in a subdirectory with their .dockerignore siblings alongside them,
+#   not at the project root — exactly this repo's layout).
+#
+# Below: default-deny everything at the context root, then re-include only the two trees the
+# Dockerfile ever COPYs from. This root also holds `assets/` (game art, ~4 GB measured) and
+# `ui-browser/node_modules` (~1.6 GB measured) — an exhaustive per-path blocklist would have to
+# name every such sibling and stays correct only by luck; an allowlist can't ship a directory this
+# rule has never heard of, including future ones.
+/*
+!/server
+!/rulesEngine
+
+# --- Trim each allowed tree to what the build actually reads ------------------------------
+**/build/
+**/.gradle/
+**/.claude/
+**/*.iml
+**/.idea/
+**/.DS_Store
+server/docs/
+rulesEngine/docs/
+
+# Do NOT exclude .git in either tree: `generateBuildInfo` (P1 task 8) shells out to
+# `git describe` against server/.git and rulesEngine/.git — see the Dockerfile's build stage.
