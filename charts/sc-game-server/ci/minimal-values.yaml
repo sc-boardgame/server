@@ -1,0 +1,11 @@
+# Only the three values that have no sensible default. Everything else must render from
+# values.yaml alone — this is what proves "anything the manager does not set has a working
+# default in the chart" (contracts.md §1.2) rather than leaving it to hope.
+game:
+  id: "00000000-0000-4000-8000-000000000001"
+  players:
+    - player1
+    - player2
+
+tokens:
+  existingSecret: game-00000000-tokens

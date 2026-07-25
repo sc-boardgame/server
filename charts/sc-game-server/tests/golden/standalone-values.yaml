@@ -1,0 +1,247 @@
+---
+# Source: sc-game-server/templates/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: game-9f3c1a2b-sc-game-server
+  labels:
+    helm.sh/chart: sc-game-server-0.1.0
+    app.kubernetes.io/name: sc-game-server
+    app.kubernetes.io/instance: game-9f3c1a2b
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: sc-boardgame
+    sc-boardgame.io/component: game-server
+    sc-boardgame.io/game-id: "00000000-0000-4000-8000-000000000002"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: sc-game-server
+      app.kubernetes.io/instance: game-9f3c1a2b
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              policy-group.network.openshift.io/ingress: ""
+      ports:
+        - protocol: TCP
+          port: 7070
+---
+# Source: sc-game-server/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: game-9f3c1a2b-sc-game-server
+  labels:
+    helm.sh/chart: sc-game-server-0.1.0
+    app.kubernetes.io/name: sc-game-server
+    app.kubernetes.io/instance: game-9f3c1a2b
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: sc-boardgame
+    sc-boardgame.io/component: game-server
+    sc-boardgame.io/game-id: "00000000-0000-4000-8000-000000000002"
+# The game server never calls the Kubernetes API — it talks to Postgres and to players, and that
+# is all. Not mounting a token is the difference between a compromised game server reading game
+# state and one holding a namespace credential.
+automountServiceAccountToken: false
+imagePullSecrets:
+  - name: harbor-pull
+---
+# Source: sc-game-server/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: game-9f3c1a2b-sc-game-server
+  labels:
+    helm.sh/chart: sc-game-server-0.1.0
+    app.kubernetes.io/name: sc-game-server
+    app.kubernetes.io/instance: game-9f3c1a2b
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: sc-boardgame
+    sc-boardgame.io/component: game-server
+    sc-boardgame.io/game-id: "00000000-0000-4000-8000-000000000002"
+spec:
+  type: ClusterIP
+  ports:
+    # NAMED port, and the Route targets it by name. An OpenShift Route pointing at a bare number
+    # when the Service names its ports is the classic cause of a 503 that looks like the app is
+    # down — it is in the cluster runbook's troubleshooting section for a reason.
+    - name: http
+      port: 7070
+      targetPort: http
+      protocol: TCP
+  selector:
+    app.kubernetes.io/name: sc-game-server
+    app.kubernetes.io/instance: game-9f3c1a2b
+---
+# Source: sc-game-server/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: game-9f3c1a2b-sc-game-server
+  labels:
+    helm.sh/chart: sc-game-server-0.1.0
+    app.kubernetes.io/name: sc-game-server
+    app.kubernetes.io/instance: game-9f3c1a2b
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: sc-boardgame
+    sc-boardgame.io/component: game-server
+    sc-boardgame.io/game-id: "00000000-0000-4000-8000-000000000002"
+spec:
+  # EXACTLY ONE, and not a value. One game has one authoritative writer: the Postgres journal's
+  # lease/epoch fencing means a second container would fence the first, whose in-flight commands
+  # then fail with 409. A `replicas` knob whose only other setting is "break the game" is worse
+  # than no knob.
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    # Recreate, not RollingUpdate, for the same reason: a rolling update deliberately runs two
+    # pods at once, so every rollout would fence the game mid-move.
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sc-game-server
+      app.kubernetes.io/instance: game-9f3c1a2b
+  template:
+    metadata:
+      labels:
+        helm.sh/chart: sc-game-server-0.1.0
+        app.kubernetes.io/name: sc-game-server
+        app.kubernetes.io/instance: game-9f3c1a2b
+        app.kubernetes.io/version: "0.0.0"
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/part-of: sc-boardgame
+        sc-boardgame.io/component: game-server
+        sc-boardgame.io/game-id: "00000000-0000-4000-8000-000000000002"
+    spec:
+      imagePullSecrets:
+        - name: harbor-pull
+      serviceAccountName: game-9f3c1a2b-sc-game-server
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: game-server
+          image: registry.example.com/sc-boardgame/server:0.0.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+            readOnlyRootFilesystem: true
+          ports:
+            - name: http
+              containerPort: 7070
+              protocol: TCP
+          env:
+            # ── the game this container serves ──────────────────────────────────────────────
+            - name: SCBG_PORT
+              value: "7070"
+            - name: SCBG_GAME_ID
+              value: "00000000-0000-4000-8000-000000000002"
+            - name: SCBG_PLAYERS
+              value: "alice,bob"
+            - name: SCBG_SEED
+              # Quoted through toString: an int64 near the limit does not survive a
+              # YAML -> JSON -> YAML round trip through Argo CD's valuesObject as an exact number.
+              value: "-9007199254740993"
+            - name: SCBG_RULESET
+              value: "{\"broodWar\":true,\"variants\":[]}"
+
+            # ── tokens (minted by the manager, never by this container) ─────────────────────
+            - name: SCBG_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: standalone-tokens
+                  key: adminToken
+            - name: SCBG_SEAT_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: standalone-tokens
+                  key: seatTokens
+
+            # ── persistence ─────────────────────────────────────────────────────────────────
+            - name: SCBG_PERSISTENCE
+              value: memory
+
+            # ── CORS ────────────────────────────────────────────────────────────────────────
+          startupProbe:
+            # The one that matters. Resuming a long game folds its whole journal at boot, after
+            # Flyway validate; without a startup probe the liveness probe kills a slow resume in a
+            # restart loop that looks like a crash.
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 60
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 15
+            failureThreshold: 4
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+            timeoutSeconds: 3
+          resources:
+            limits:
+              cpu: "1"
+              memory: 1Gi
+            requests:
+              cpu: 100m
+              memory: 512Mi
+          volumeMounts:
+            # readOnlyRootFilesystem is on; the JVM still writes hsperfdata and temp files.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+# Source: sc-game-server/templates/ingress.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: game-9f3c1a2b-sc-game-server
+  labels:
+    helm.sh/chart: sc-game-server-0.1.0
+    app.kubernetes.io/name: sc-game-server
+    app.kubernetes.io/instance: game-9f3c1a2b
+    app.kubernetes.io/version: "0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: sc-boardgame
+    sc-boardgame.io/component: game-server
+    sc-boardgame.io/game-id: "00000000-0000-4000-8000-000000000002"
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: "game.example.com"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: game-9f3c1a2b-sc-game-server
+                port:
+                  name: http

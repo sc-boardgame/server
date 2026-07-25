@@ -1,0 +1,20 @@
+# The rulesEngine revision this server builds against.
+#
+# WHY THIS FILE EXISTS
+# `settings.gradle.kts` finds the engine by walking UP from the server's project root looking for
+# an ancestor that contains `rulesEngine/settings.gradle.kts`. Locally that ancestor is your
+# `sc-boardgame/` checkout directory and the answer is "whatever you have checked out". In CI
+# there is no such directory until the pipeline builds one out of two independent repos, so the
+# engine revision has to be stated somewhere — and a file in this repo is the only place where
+# "which engine was this server built against" is a reviewable, one-line diff rather than a fact
+# you have to reconstruct from build timestamps.
+#
+# FORMAT
+# One non-comment, non-blank line: a branch, tag or full SHA in sc-boardgame/rulesEngine.
+# `.gitea/workflows/build-publish.yml` reads it (stripping comments) and checks that ref out
+# beside the server before building. The Gitea variable RULES_ENGINE_REF overrides it for a
+# one-off build without a commit; nothing else reads this file.
+#
+# A branch is fine day to day. Pin a tag or SHA for a release build you want to be able to
+# reproduce byte for byte later.
+main

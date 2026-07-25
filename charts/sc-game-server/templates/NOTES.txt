@@ -1,0 +1,57 @@
+sc-game-server {{ .Chart.Version }} deployed as {{ .Release.Name }} in namespace {{ .Release.Namespace }}.
+
+Game:     {{ .Values.game.id }}
+Seats:    {{ include "sc-game-server.players" . }}  (turn order — this list is not a set)
+Ruleset:  broodWar={{ .Values.game.ruleset.broodWar }} variants={{ .Values.game.ruleset.variants | default list | join "," | default "none" }}
+Seed:     {{ .Values.game.seed }}
+Image:    {{ include "sc-game-server.image" . }}
+Storage:  {{ if .Values.database.enabled }}{{ include "sc-game-server.jdbcUrl" . }}{{ else }}IN MEMORY — this game dies with the pod{{ end }}
+
+Reach it at:
+{{- if .Values.route.enabled }}
+  https://{{ .Values.route.host | default "<router-assigned>" }}
+{{- else if .Values.ingress.enabled }}
+{{- range .Values.ingress.hosts }}
+  https://{{ .host }}
+{{- end }}
+{{- else }}
+  oc -n {{ .Release.Namespace }} port-forward svc/{{ include "sc-game-server.fullname" . }} 7070:{{ .Values.service.port }}
+{{- end }}
+
+Verify:
+  oc -n {{ .Release.Namespace }} rollout status deploy/{{ include "sc-game-server.fullname" . }}
+  curl -sk https://{{ .Values.route.host | default "<host>" }}/api/meta    # roster + ruleset, no token needed
+  curl -sk https://{{ .Values.route.host | default "<host>" }}/api/status  # round / phase / current player
+
+Things worth knowing about this release:
+
+  1. ONE replica, Recreate strategy, and neither is configurable. One game has one authoritative
+     writer; the journal's lease fencing means a second container would fence the first and fail
+     its in-flight commands.
+
+  2. Seat tokens come from Secret "{{ .Values.tokens.existingSecret }}" and are NOT printed to the
+     container log. That is deliberate — whoever supplied them already has them. If you need to
+     read one back:
+       oc -n {{ .Release.Namespace }} get secret {{ .Values.tokens.existingSecret }} \
+         -o jsonpath='{.data.{{ .Values.tokens.seatTokensKey }}}' | base64 -d
+
+  3. This chart does NOT create that Secret, the namespace, or the database. It expects all three
+     to exist. A missing token Secret shows up as CreateContainerConfigError, which Argo CD
+     reports as "Progressing" for a long and confusing time rather than as a failure.
+{{- if not .Values.database.migrate }}
+
+  4. Containers run Flyway `validate`, never `migrate`. Against an empty database that is a
+     startup failure by design — the schema is owned by deploy/db-init/, applied once per
+     database, because every game shares one schema and a per-game migration is a per-game race.
+{{- end }}
+{{- if and .Values.cors.enabled (not .Values.cors.allowedOrigins) }}
+
+  WARNING: cors.enabled is true but cors.allowedOrigins is empty, so no CORS headers are sent.
+  Gameplay in this topology is cross-origin — a browser will not be able to talk to this game,
+  and the symptom is an event stream that never starts rather than a visible error.
+{{- end }}
+{{- if not .Values.database.enabled }}
+
+  WARNING: database.enabled=false. This game is stored in the pod's memory only. A restart, an
+  eviction or a node drain loses it completely. Use this for smoke tests, not for a real game.
+{{- end }}

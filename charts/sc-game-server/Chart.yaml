@@ -1,0 +1,42 @@
+apiVersion: v2
+name: sc-game-server
+description: >-
+  One running StarCraft board game: a single-replica game server wrapping the rulesEngine,
+  exposed over HTTP + SSE on its own Route, journalled to a shared PostgreSQL. Instantiated
+  once per game by the manager, which passes the roster, ruleset, seed and token Secret as
+  values on an Argo CD Application.
+type: application
+
+# `version` is the CHART version — bump it whenever anything under this directory changes.
+# CI overrides it with the git tag on a release build (`helm package --version`).
+version: 0.1.0
+
+# `appVersion` is the DEFAULT IMAGE TAG when `image.tag` is unset — see _helpers.tpl's image
+# helper. CI overrides it with `--app-version <tag>-<sha8>` when packaging, so a published chart
+# already names the image it was built alongside and the manager never has to pass an image tag.
+# The placeholder here is what an unpackaged `helm install` from a working copy would use.
+appVersion: "0.0.0"
+
+home: https://github.com/sc-boardgame/server
+sources:
+  - https://github.com/sc-boardgame/server
+  - https://github.com/sc-boardgame/rulesEngine
+
+keywords:
+  - starcraft
+  - boardgame
+  - game-server
+  - sse
+
+maintainers:
+  - name: sc-boardgame
+
+annotations:
+  # Rendered by `helm template` on OpenShift 4.x (SNO, api.example.com). The Route template is
+  # gated on route.enabled so the chart still renders on vanilla Kubernetes with ingress.enabled.
+  platform: openshift-4/kubernetes-1.25+
+  # This chart requires a server image that reads SCBG_PLAYERS / SCBG_RULESET / SCBG_SEED /
+  # SCBG_SEAT_TOKENS / SCBG_CORS_ALLOWED_ORIGINS. Images built before those existed ignore every
+  # one of them and serve a hardcoded two-player game with self-minted tokens — which renders and
+  # goes Ready, so there is no runtime signal. Do not point image.tag at an older build.
+  minimumServerFeatures: env-provisioning,injected-seat-tokens,cors

@@ -1,0 +1,105 @@
+# One-shot schema migration for the shared games database.
+#
+# ── Why this is a standalone manifest and not part of the game chart ─────────────────────────
+# Game servers run Flyway `validate`, never `migrate` (the chart sets SCBG_DB_MIGRATE=false, and
+# manager/docs/implementation/contracts.md §1.1 requires it). Every game shares ONE schema in ONE
+# database, so a migration attached to a game release would be a race between however many games
+# happen to start at once — and games start constantly and concurrently, by design.
+#
+# That leaves the schema unowned, and the first game against an empty database failing `validate`
+# at startup. This Job is the owner: applied ONCE per database, by a human or by the manager's
+# deployment, before any game is created.
+#
+# ── Use ──────────────────────────────────────────────────────────────────────────────────────
+#   oc apply -n sc-games -f job.yaml
+#   oc wait -n sc-games --for=condition=complete job/scbg-db-init --timeout=5m
+#   oc logs -n sc-games job/scbg-db-init
+#
+# Re-running it is safe — Flyway `migrate` is idempotent against an already-current schema — but
+# the Job name is fixed, so delete the completed Job before re-applying:
+#   oc delete job -n sc-games scbg-db-init
+#
+# ── Before you apply ─────────────────────────────────────────────────────────────────────────
+# Edit `image` to a tag that exists (any server image; the schema travels inside it), and confirm
+# the database Service name, database name and CNPG secret below match the cluster. These are
+# plain values rather than a chart because this runs once and reads better as something you can
+# see in full than as something you have to render.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: scbg-db-init
+  labels:
+    app.kubernetes.io/name: scbg-db-init
+    app.kubernetes.io/part-of: sc-boardgame
+    sc-boardgame.io/component: db-init
+spec:
+  # A failed migration is not something to retry blindly — it usually means the schema is in a
+  # state Flyway will not touch, and three more attempts just make the logs harder to read.
+  backoffLimit: 2
+  # Clean up on its own a day later, so a stale completed Job does not block a re-apply forever.
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: scbg-db-init
+        app.kubernetes.io/part-of: sc-boardgame
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          # Same image as the game servers — Flyway and the migrations are inside it. Pin this to
+          # the version whose schema you intend, not to a floating tag.
+          image: registry.example.com/sc-boardgame/server:0.1.0
+          imagePullPolicy: IfNotPresent
+          # The image's entrypoint is the SERVER, which binds a port and blocks forever — a Job
+          # running it would never complete. SchemaMigrator opens the pool (which runs Flyway),
+          # closes it, and exits with a status a Job can read. The `application` plugin's start
+          # script hardcodes ServerMain, so this goes through the classpath directly.
+          command: ["java"]
+          args:
+            - -cp
+            - /opt/scboardgame/lib/*
+            - scboardgame.server.persistence.SchemaMigrator
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: SCBG_PERSISTENCE
+              value: postgres
+            - name: SCBG_DB_URL
+              value: jdbc:postgresql://games-db-rw:5432/scboardgame
+            - name: SCBG_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: games-db-app
+                  key: username
+            - name: SCBG_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: games-db-app
+                  key: password
+            # THE point of this Job. Nothing else in the deployment ever sets this to true, and
+            # SchemaMigrator refuses to run without it rather than silently validating.
+            - name: SCBG_DB_MIGRATE
+              value: "true"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

@@ -89,7 +89,25 @@ public final class GameRegistry {
      * manager-provisioned game requires, so both paths converge on one code path immediately.
      */
     public UUID create(Journal.Seed seed, int catalogSchemaVersion, BuildInfo versions) {
-        UUID gameId = UUID.randomUUID();
+        return create(UUID.randomUUID(), seed, catalogSchemaVersion, versions);
+    }
+
+    /**
+     * As {@link #create(Journal.Seed, int, BuildInfo)}, but at a <b>caller-supplied id</b> — the
+     * manager path (contracts.md §2.4). The manager generates a uuid, names it in the chart's {@code
+     * SCBG_GAME_ID}, and records it in its own database <em>before</em> any container exists; the
+     * container then writes the {@code game} row itself at that id on first start.
+     *
+     * <p>This is the reason the class header's "a manager INSERTs it and starts a container" is only
+     * half the story now: the manager may INSERT the row, but it does not have to, and the simpler
+     * arrangement — the container self-provisions from its own {@code SCBG_*} configuration — keeps
+     * the manager out of this schema entirely. Both converge on {@link #acquire} immediately.
+     *
+     * @throws PersistenceException if a row already exists at {@code gameId}. That is the primary
+     *         key rejecting a duplicate, and it is the correct outcome: the caller is expected to
+     *         reach here only after {@link #statusOf} showed the id is unused.
+     */
+    public UUID create(UUID gameId, Journal.Seed seed, int catalogSchemaVersion, BuildInfo versions) {
         PersistenceException.wrapping("creating game row " + gameId, () -> db.inTransaction(connection -> {
             try (PreparedStatement statement = connection.prepareStatement(INSERT_GAME)) {
                 statement.setObject(1, gameId);

@@ -1,0 +1,29 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- /*
+Ingress from the OpenShift router only (contracts.md §1.1, optional). Off by default because it
+depends on the router namespace's actual labels, which differ between clusters — a policy written
+against the wrong selector silently blocks all traffic, which looks identical to a broken app.
+
+Deliberately no egress rules: the server must reach Postgres, and enumerating that here would
+duplicate the database's own location in a second place that can drift out of date.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "sc-game-server.fullname" . }}
+  labels:
+    {{- include "sc-game-server.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sc-game-server.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            {{- toYaml .Values.networkPolicy.routerNamespaceSelector | nindent 12 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.service.port }}
+{{- end }}

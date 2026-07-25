@@ -1,0 +1,44 @@
+{{- if .Values.ingress.enabled }}
+{{- /*
+Plain-Kubernetes ingress, for a cluster that is not OpenShift. Independent of route.enabled.
+
+The two annotations in values.yaml are not decoration: an ingress controller that buffers or
+times out /api/events kills the SSE feed, which is the same failure the Route's
+haproxy.router.openshift.io/timeout annotation prevents. Whatever controller this runs behind
+must be configured for a long-lived, un-buffered response.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "sc-game-server.fullname" . }}
+  labels:
+    {{- include "sc-game-server.labels" . | nindent 4 }}
+  {{- $ingAnnotations := merge (dict) .Values.ingress.annotations .Values.commonAnnotations }}
+  {{- with $ingAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          - path: {{ .path }}
+            pathType: {{ .pathType }}
+            backend:
+              service:
+                name: {{ include "sc-game-server.fullname" $ }}
+                port:
+                  name: http
+          {{- end }}
+    {{- end }}
+{{- end }}

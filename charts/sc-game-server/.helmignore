@@ -1,0 +1,14 @@
+# Patterns to ignore when packaging the chart.
+.DS_Store
+.git/
+.gitignore
+*.tmproj
+*.swp
+*.bak
+*.orig
+.idea/
+.vscode/
+
+# Test scaffolding — the ci/ value files and the golden renders exist to gate the chart in CI,
+# not to travel inside the published artifact.
+tests/

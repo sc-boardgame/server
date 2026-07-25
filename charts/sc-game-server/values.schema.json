@@ -1,0 +1,241 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "sc-game-server values",
+  "description": "The manager builds these values programmatically from database rows and hands them to Argo CD as spec.sources[0].helm.valuesObject. This schema is what turns a mistake there into a render-time error with a message, instead of a release that syncs cleanly and then serves the wrong game.",
+  "type": "object",
+  "required": ["game", "image", "tokens", "service"],
+  "properties": {
+    "nameOverride": { "type": "string" },
+    "fullnameOverride": { "type": "string" },
+
+    "game": {
+      "type": "object",
+      "required": ["id", "players", "seed", "ruleset"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Full uuid. Becomes SCBG_GAME_ID; the container creates its game row at this id.",
+          "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+        },
+        "players": {
+          "type": "array",
+          "description": "Engine PlayerIds IN SEAT ORDER — this is the turn order the journal is folded against, not a set.",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A comma would be parsed as a seat separator in SCBG_PLAYERS, so it cannot appear in a seat name.",
+            "pattern": "^[^,]+$"
+          }
+        },
+        "seed": {
+          "description": "int64. A string is accepted and preferred: an unquoted integer near the int64 limit does not survive a YAML -> JSON -> YAML round trip through valuesObject as an exact number.",
+          "oneOf": [
+            { "type": "integer" },
+            { "type": "string", "pattern": "^-?[0-9]+$" }
+          ]
+        },
+        "ruleset": {
+          "type": "object",
+          "required": ["broodWar", "variants"],
+          "additionalProperties": false,
+          "properties": {
+            "broodWar": { "type": "boolean" },
+            "variants": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+
+    "image": {
+      "type": "object",
+      "required": ["repository", "pullPolicy"],
+      "properties": {
+        "registry": { "type": "string" },
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string" },
+        "digest": { "type": "string" },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": { "name": { "type": "string", "minLength": 1 } }
+      }
+    },
+
+    "tokens": {
+      "type": "object",
+      "required": ["existingSecret", "adminTokenKey", "seatTokensKey"],
+      "additionalProperties": false,
+      "properties": {
+        "existingSecret": {
+          "type": "string",
+          "description": "Created by the manager BEFORE the Application. Never created by this chart.",
+          "minLength": 1
+        },
+        "adminTokenKey": { "type": "string", "minLength": 1, "pattern": "^[-._a-zA-Z0-9]+$" },
+        "seatTokensKey": { "type": "string", "minLength": 1, "pattern": "^[-._a-zA-Z0-9]+$" }
+      }
+    },
+
+    "database": {
+      "type": "object",
+      "required": ["enabled"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "host": { "type": "string" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "name": { "type": "string" },
+        "existingSecret": { "type": "string" },
+        "usernameKey": { "type": "string" },
+        "passwordKey": { "type": "string" },
+        "migrate": {
+          "type": "boolean",
+          "description": "Games validate; they never migrate. Every game shares one schema, so a per-game migration is a per-game race."
+        }
+      },
+      "if": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] },
+      "then": { "required": ["host", "port", "name", "existingSecret"] }
+    },
+
+    "cors": {
+      "type": "object",
+      "required": ["enabled"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "allowedOrigins": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "description": "A full origin with a scheme. Never '*': the API is credentialed by an Authorization header, so a wildcard would let any page drive a seat whose token leaked. A bare hostname never matches a browser's Origin header and produces a release that looks configured and blocks everything.",
+            "pattern": "^https?://[^,*]+$"
+          }
+        }
+      },
+      "if": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] },
+      "then": {
+        "properties": { "allowedOrigins": { "minItems": 1 } },
+        "required": ["allowedOrigins"]
+      }
+    },
+
+    "service": {
+      "type": "object",
+      "required": ["type", "port"],
+      "properties": {
+        "type": { "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "annotations": { "type": "object" },
+        "labels": { "type": "object" }
+      }
+    },
+
+    "route": {
+      "type": "object",
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "host": { "type": "string" },
+        "tls": { "type": ["object", "null"] },
+        "annotations": {
+          "type": "object",
+          "description": "haproxy.router.openshift.io/timeout must be present and long. The router's 30s default cuts every SSE stream, which looks like a client bug rather than a routing setting."
+        },
+        "labels": { "type": "object" }
+      }
+    },
+
+    "ingress": {
+      "type": "object",
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "type": "string" },
+        "annotations": { "type": "object" },
+        "hosts": { "type": "array" },
+        "tls": { "type": "array" }
+      }
+    },
+
+    "serviceAccount": {
+      "type": "object",
+      "required": ["create"],
+      "properties": {
+        "create": { "type": "boolean" },
+        "name": { "type": "string" },
+        "annotations": { "type": "object" },
+        "automountServiceAccountToken": { "type": "boolean" }
+      }
+    },
+
+    "podSecurityContext": {
+      "type": "object",
+      "properties": {
+        "runAsUser": {
+          "description": "Do not set. OpenShift's restricted-v2 SCC assigns a UID from the namespace range and rejects a pinned one; a pinned UID makes the pod unschedulable.",
+          "not": {}
+        }
+      }
+    },
+
+    "securityContext": { "type": "object" },
+    "writableVolumes": { "type": "object" },
+    "resources": { "type": "object" },
+
+    "probes": {
+      "type": "object",
+      "properties": {
+        "startup": { "$ref": "#/definitions/probe" },
+        "liveness": { "$ref": "#/definitions/probe" },
+        "readiness": { "$ref": "#/definitions/probe" }
+      }
+    },
+
+    "terminationGracePeriodSeconds": { "type": "integer", "minimum": 1 },
+    "networkPolicy": { "type": "object" },
+    "extraEnv": { "type": "array" },
+    "extraVolumes": { "type": "array" },
+    "extraVolumeMounts": { "type": "array" },
+    "podAnnotations": { "type": "object" },
+    "podLabels": { "type": "object" },
+    "commonLabels": { "type": "object" },
+    "commonAnnotations": { "type": "object" },
+    "nodeSelector": { "type": "object" },
+    "affinity": { "type": "object" },
+    "tolerations": { "type": "array" },
+    "priorityClassName": { "type": "string" },
+    "javaOpts": { "type": "string" },
+
+    "replicaCount": {
+      "description": "Not a value. One game has one authoritative writer — the journal's lease fencing means a second replica fences the first and fails its in-flight commands. Setting this is always a mistake, so it is rejected rather than ignored.",
+      "not": {}
+    }
+  },
+
+  "definitions": {
+    "probe": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "initialDelaySeconds": { "type": "integer", "minimum": 0 },
+        "periodSeconds": { "type": "integer", "minimum": 1 },
+        "failureThreshold": { "type": "integer", "minimum": 1 },
+        "timeoutSeconds": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

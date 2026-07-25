@@ -1,0 +1,38 @@
+# The reference case: verbatim what the manager sends, per
+# manager/docs/implementation/contracts.md §1.2 and §4. If the chart stops rendering this file
+# correctly, the manager is broken — so this is the one to look at first when a golden diff fails.
+game:
+  id: "9f3c1a2b-4d5e-6f70-8192-a3b4c5d6e7f8"
+  players:
+    - player1
+    - player2
+    - player3
+  seed: "4242"
+  ruleset:
+    broodWar: false
+    variants: []
+
+image:
+  repository: sc-boardgame/server
+  tag: "0.1.0-abcd1234"
+
+route:
+  enabled: true
+  host: game-9f3c1a2b.apps.example.com
+
+cors:
+  enabled: true
+  allowedOrigins:
+    - https://play.apps.example.com
+    - https://manager.apps.example.com
+
+tokens:
+  existingSecret: game-9f3c1a2b-tokens
+
+database:
+  enabled: true
+  host: games-db-rw.sc-games.svc
+  port: 5432
+  name: scboardgame
+  existingSecret: games-db-app
+  migrate: false
