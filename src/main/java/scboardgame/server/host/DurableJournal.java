@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import engine.Engine;
-import engine.ReduceResult;
 import engine.command.Command;
 import engine.event.Event;
 import engine.state.GameState;
@@ -81,6 +80,13 @@ import scboardgame.server.codec.RulesetCodec;
  * {@code seq} to resume from — which {@code GameHost}'s own constructor now derives from the
  * journal's own last entry (see {@code GameHost}'s {@code resumeSeqFrom}), so passing a populated
  * journal to a fresh {@code GameHost} does not restart its counter at 1.
+ *
+ * <p><b>The fold itself now lives in {@link JournalFold}</b> (persistence/plan.md P2 task 2), shared
+ * verbatim with {@code persistence.PostgresJournal}. This class kept only the parts that are
+ * genuinely file-specific: the JSONL framing above, and the {@link GameSnapshot} fold-shortcut's
+ * boundary check ({@link #tryShortcut}) — which still runs the shared replay loop, so the two
+ * backends cannot drift on how a recorded command is replayed. {@code DurableJournalTest} passing
+ * unedited across that extraction is the proof it was behavior-preserving.
  */
 public final class DurableJournal implements Journal {
 
@@ -167,7 +173,7 @@ public final class DurableJournal implements Journal {
             throw new IllegalStateException("durable journal file has no header: " + file);
         }
         Seed seed = decodeHeader(parseJson(lines.get(0)));
-        List<RawRecord> records = new ArrayList<>();
+        List<JournalFold.Record> records = new ArrayList<>();
         for (int i = 1; i < lines.size(); i++) {
             String line = lines.get(i);
             if (line.isBlank()) {
@@ -176,8 +182,8 @@ public final class DurableJournal implements Journal {
             records.add(decodeRecord(parseJson(line)));
         }
 
-        Fold fold = snapshot.flatMap(s -> tryShortcut(s, records, engine))
-                .orElseGet(() -> fullFold(seed, records, engine));
+        JournalFold.Result fold = snapshot.flatMap(s -> tryShortcut(s, records, engine))
+                .orElseGet(() -> JournalFold.fromScratch(seed, records, engine));
 
         try {
             FileOutputStream out = new FileOutputStream(file.toFile(), true);
@@ -259,18 +265,11 @@ public final class DurableJournal implements Journal {
         return new Seed(TreePVector.from(players), ruleset, seedValue);
     }
 
-    /** One decoded-but-not-yet-reduced file record: the command and the seq range it once occupied. */
-    private record RawRecord(long firstSeq, int eventCount, Command command) {
-        long lastSeq() {
-            return firstSeq + eventCount - 1;
-        }
-    }
-
-    private static RawRecord decodeRecord(JsonNode node) {
+    private static JournalFold.Record decodeRecord(JsonNode node) {
         long firstSeq = requireLong(node, FIRST_SEQ_KEY);
         int eventCount = node.get(EVENT_COUNT_KEY).asInt();
         Command command = CommandCodec.decode(node.get(COMMAND_KEY));
-        return new RawRecord(firstSeq, eventCount, command);
+        return new JournalFold.Record(firstSeq, eventCount, command);
     }
 
     private static JsonNode parseJson(String line) {
@@ -307,28 +306,6 @@ public final class DurableJournal implements Journal {
 
     // -- folding (Hazard A: no double-append, replay never re-enters GameHost.submit) --
 
-    /** The outcome of folding some prefix/all of {@code records} through {@code Engine.reduce}. */
-    private record Fold(GameState state, List<Entry> entries, long nextSeq) {
-    }
-
-    private static Fold fullFold(Seed seed, List<RawRecord> records, Engine engine) {
-        GameState state = GameState.newGame(seed.players(), seed.ruleset(), seed.seed());
-        List<Entry> entries = new ArrayList<>();
-        long nextSeq = 1;
-        for (RawRecord record : records) {
-            ReduceResult result = engine.reduce(state, record.command());
-            if (!(result instanceof ReduceResult.Reduced reduced)) {
-                throw new IllegalStateException(
-                        "durable journal replay failed at firstSeq " + record.firstSeq() + ": "
-                                + record.command() + " was refused by the current reducer (" + result + ")");
-            }
-            entries.add(new Entry(record.firstSeq(), record.command(), reduced.events()));
-            state = reduced.state();
-            nextSeq = record.firstSeq() + reduced.events().size();
-        }
-        return new Fold(state, entries, nextSeq);
-    }
-
     /**
      * The Hazard B fold-shortcut: valid only if {@code snapshot.watermark()} is exactly the last
      * seq of some prefix of {@code records} (a real entry boundary, including the "before anything"
@@ -338,9 +315,16 @@ public final class DurableJournal implements Journal {
      * engine.reduce} (Hazard B's "the journal re-folds through the reducer regardless" — a snapshot
      * only changes <em>where the fold starts</em>, never that everything after it is re-derived
      * fresh). Returns empty (never throws) if the watermark doesn't align with any real boundary —
-     * the caller then falls back to {@link #fullFold}, the always-correct default.
+     * the caller then falls back to {@link JournalFold#fromScratch}, the always-correct default.
+     *
+     * <p>Stays here rather than moving into {@link JournalFold} (P2 task 2): the shortcut is tied
+     * to this backend's own snapshot-cache bookkeeping, and only the always-correct from-scratch
+     * fold is shared with {@code persistence.PostgresJournal}. The replay loop itself is still the
+     * shared one ({@link JournalFold#foldOnto}) — this method only decides <em>where</em> that loop
+     * starts, so the two backends can never drift on how a command is actually replayed.
      */
-    private static Optional<Fold> tryShortcut(GameSnapshot snapshot, List<RawRecord> records, Engine engine) {
+    private static Optional<JournalFold.Result> tryShortcut(
+            GameSnapshot snapshot, List<JournalFold.Record> records, Engine engine) {
         int splitIndex;
         if (snapshot.watermark() == 0) {
             splitIndex = 0;
@@ -356,22 +340,7 @@ public final class DurableJournal implements Journal {
                 return Optional.empty();
             }
         }
-
-        GameState state = snapshot.state();
-        List<Entry> entries = new ArrayList<>();
-        long nextSeq = snapshot.watermark() + 1;
-        for (int i = splitIndex; i < records.size(); i++) {
-            RawRecord record = records.get(i);
-            ReduceResult result = engine.reduce(state, record.command());
-            if (!(result instanceof ReduceResult.Reduced reduced)) {
-                throw new IllegalStateException(
-                        "durable journal replay failed at firstSeq " + record.firstSeq() + ": "
-                                + record.command() + " was refused by the current reducer (" + result + ")");
-            }
-            entries.add(new Entry(record.firstSeq(), record.command(), reduced.events()));
-            state = reduced.state();
-            nextSeq = record.firstSeq() + reduced.events().size();
-        }
-        return Optional.of(new Fold(state, entries, nextSeq));
+        return Optional.of(JournalFold.foldOnto(
+                snapshot.state(), snapshot.watermark() + 1, records, splitIndex, engine));
     }
 }

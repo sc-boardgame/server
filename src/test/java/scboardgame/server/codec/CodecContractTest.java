@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import engine.command.Command;
 import engine.command.Rejection;
+import engine.event.Event;
 import engine.rules.RuleId;
 import engine.view.PlayerView;
 import engine.view.RedactedEvent;
@@ -34,8 +35,22 @@ import org.junit.jupiter.api.Test;
  * destroy-cost field — up from 26/54/52 at S2's original writing, 40/70/80 at engine M8, 48/83/94
  * at engine M9; this is the drift the alarm was built to catch). These are asserted so a silent
  * engine change is loud.
+ *
+ * <p><b>Raw {@code Event} = 83, added by persistence P2 task 1.</b> Before P2 the alarm covered
+ * {@code Command}, {@code RedactedEvent} and {@code Rejection} but <em>not</em> raw {@code Event},
+ * because nothing ever handed the serializer one — the redaction boundary always intervened. P2's
+ * {@code PostgresJournal} stores raw events, putting {@code OutboundJson.encode(Event)} on the
+ * commit path, so that gap is now closed (see {@link #outboundJsonCanSerializeEveryRawEventVariant()}).
  */
 class CodecContractTest {
+
+    /**
+     * Measured, not guessed — see {@link #outboundJsonCanSerializeEveryRawEventVariant()}. Equal to
+     * {@code RedactedEvent}'s 83 today because redaction is currently variant-preserving (one
+     * redacted counterpart per raw event); that is an observation, not a guarantee, which is exactly
+     * why the two are asserted independently rather than one being derived from the other.
+     */
+    private static final int EVENT_SURFACE_COUNT = 83;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
@@ -60,6 +75,29 @@ class CodecContractTest {
         int count = RedactedEvent.class.getPermittedSubclasses().length;
         System.out.println("[contract] RedactedEvent permitted subtypes = " + count);
         assertEquals(83, count, "verified RedactedEvent surface count drifted from 83");
+    }
+
+    /**
+     * The raw-{@link Event} arm of the alarm, added by persistence P2 task 1 (plan.md §4 hurdle 4).
+     * Until P2, {@code OutboundJson} was only ever handed a {@link RedactedEvent} — the redaction
+     * boundary meant a raw {@code Event} never reached the serializer at all, so this hierarchy was
+     * genuinely uncovered. P2's {@code PostgresJournal} stores raw, un-redacted events (plan.md §6
+     * decision 7) via {@code OutboundJson.encode} on the commit hot path, so a future engine event
+     * carrying a shape the reflective walker can't handle would become a <em>mid-game write
+     * failure</em> — a durably-unrecordable command — instead of a build failure. This closes that:
+     * the two hierarchies now drift-alarm independently, because {@code RedactedEvent} covering a
+     * shape is no evidence its raw counterpart does (redaction can replace a component's type
+     * outright, e.g. a concrete card id becoming a hidden-card placeholder).
+     */
+    @Test
+    void outboundJsonCanSerializeEveryRawEventVariant() {
+        Set<Class<?>> visiting = new HashSet<>();
+        for (Class<?> variant : Event.class.getPermittedSubclasses()) {
+            assertShapeEncodable(variant, visiting, variant.getSimpleName());
+        }
+        int count = Event.class.getPermittedSubclasses().length;
+        System.out.println("[contract] Event permitted subtypes = " + count);
+        assertEquals(EVENT_SURFACE_COUNT, count, "verified raw Event surface count drifted from " + EVENT_SURFACE_COUNT);
     }
 
     @Test
@@ -104,6 +142,47 @@ class CodecContractTest {
         AssertionError bite = assertThrows(AssertionError.class, () ->
                 assertTrue(uncovered.isEmpty(), "CommandCodec is missing a registry entry for: " + uncovered));
         assertTrue(bite.getMessage().contains(dropped), "the failure message must name the uncovered variant");
+    }
+
+    /**
+     * Proves the raw-{@link Event} arm of the alarm bites (P2 task 1's "verify it bites" —
+     * the counterpart to {@link #theAlarmBitesWhenAVariantIsDropped()} for the shape-walk half of
+     * the alarm rather than the registry-coverage half).
+     *
+     * <p>The {@code Event} arm can't be bitten by <em>dropping</em> a variant the way the {@code
+     * CommandCodec} registry can: it doesn't compare two sets, it walks each permitted subtype's
+     * shape, so its failure mode is "a variant carries a shape {@code OutboundJson} can't
+     * serialize". Reflection can't add such a variant to the engine's sealed {@code Event}, so the
+     * bite is demonstrated by feeding the very same {@code assertShapeEncodable} walker a local
+     * record standing in for that future event — one whose component is a bare (non-record,
+     * non-sealed, non-scalar) class, the exact shape that would otherwise surface as a mid-game
+     * durable-write failure. The failure must name the offending path, not just fail.
+     */
+    @Test
+    void theRawEventAlarmBitesWhenAVariantCarriesAnUnserializableShape() {
+        AssertionError bite = assertThrows(AssertionError.class, () ->
+                assertShapeEncodable(HypotheticalFutureEvent.class, new HashSet<>(), "HypotheticalFutureEvent"));
+        assertTrue(bite.getMessage().contains("HypotheticalFutureEvent.opaque"),
+                "the failure must name the path to the unserializable component, got: " + bite.getMessage());
+        assertTrue(bite.getMessage().contains(Opaque.class.getName()),
+                "the failure must name the offending type, got: " + bite.getMessage());
+
+        // And the same walker accepts the shape the real Event hierarchy actually uses, so the
+        // bite above is evidence of a real discriminating check rather than a walker that
+        // rejects everything.
+        assertShapeEncodable(WellShapedEvent.class, new HashSet<>(), "WellShapedEvent");
+    }
+
+    /** A shape {@code OutboundJson} genuinely cannot walk — a bare class, neither record nor sealed union. */
+    private static final class Opaque {
+    }
+
+    /** Stands in for a future {@code Event} variant that carries {@link Opaque}. */
+    private record HypotheticalFutureEvent(int seq, Opaque opaque) {
+    }
+
+    /** The control: the same shape real {@code Event} variants use (scalars, records, collections). */
+    private record WellShapedEvent(int amount, java.util.List<String> targets, Optional<RuleId> rule) {
     }
 
     // -- helpers --

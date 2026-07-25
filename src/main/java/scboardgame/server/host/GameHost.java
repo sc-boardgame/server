@@ -21,6 +21,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The single stateful object (architecture.md §2.1): owns the one authoritative {@code
@@ -48,7 +51,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class GameHost implements AutoCloseable {
 
     /** The outcome of {@link #submit(PlayerId, Command)}. */
-    public sealed interface SubmitResult permits Accepted, Refused {
+    public sealed interface SubmitResult permits Accepted, Refused, Unavailable {
     }
 
     /**
@@ -64,6 +67,26 @@ public final class GameHost implements AutoCloseable {
     }
 
     /**
+     * The command was legal and reduced cleanly, but could not be made <b>durable</b>
+     * (persistence/plan.md P2 task 7) — so it was not committed at all. Like {@link Refused}, this
+     * leaves {@link #current}, {@link #nextSeq} and the journal exactly as they were, and nothing
+     * was fanned out; unlike {@link Refused} it says nothing whatsoever about the command's
+     * legality, and <b>the caller may safely retry the identical command</b>.
+     *
+     * <p>Keeping this distinct from {@code Refused} is the whole point: collapsing them would tell
+     * a client its perfectly legal move was against the rules, which is both false and unactionable.
+     * {@code http.CommandHandler} maps this to <b>503</b> (transient — retry) or <b>409</b> when
+     * {@code fenced}, never to {@code Refused}'s 422.
+     *
+     * @param reason  a human-readable diagnosis for logs and the error body — never the raw stack
+     * @param fenced  {@code true} if another writer owns this game (plan.md §4 hurdle 3): fatal and
+     *                non-retryable, and this process must stop serving the game. {@code false} for a
+     *                transient failure the very next command may well survive.
+     */
+    public record Unavailable(String reason, boolean fenced) implements SubmitResult {
+    }
+
+    /**
      * The published state bundled with the highest journal {@code seq} it already reflects
      * (S5 Hazard A, architecture.md §5.4/§6): the single unit ever behind {@link #current}, so a
      * reader that takes one {@link AtomicReference#get()} always sees a {@code (state, watermark)}
@@ -72,8 +95,11 @@ public final class GameHost implements AutoCloseable {
      * past an event its bootstrap snapshot never showed (a silent gap) or duplicate one it did.
      * {@code lastSeq} is {@code 0} before any command has ever been accepted (no journal entry
      * exists yet, so there is nothing to resume past).
+     *
+     * <p>Public only because it is what {@link #onCommit} hands a listener (P2 task 8); nothing
+     * outside {@code GameHost} ever constructs one.
      */
-    private record Committed(GameState state, long lastSeq) {
+    public record Committed(GameState state, long lastSeq) {
     }
 
     /**
@@ -85,12 +111,15 @@ public final class GameHost implements AutoCloseable {
     public record ViewSnapshot(PlayerView view, long watermark) {
     }
 
+    private static final Logger LOG = LoggerFactory.getLogger(GameHost.class);
+
     private final Catalog catalog;
     private final Engine engine;
     private final AtomicReference<Committed> current;
     private final Journal journal;
     private final AtomicLong nextSeq;
     private final CopyOnWriteArrayList<Subscriber> subscribers = new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<Consumer<Committed>> commitListeners = new CopyOnWriteArrayList<>();
     private final ExecutorService writer;
 
     public GameHost(Catalog catalog, GameState initial, Journal journal) {
@@ -165,14 +194,42 @@ public final class GameHost implements AutoCloseable {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted while awaiting the game host's single writer", e);
         } catch (ExecutionException e) {
+            // A durability failure is an expected outcome with a network-backed journal, not a bug:
+            // surface it as a typed SubmitResult so the HTTP layer can say "retry" (503/409) rather
+            // than the "something broke" 500 an IllegalStateException produces (P2 task 7). Any
+            // *other* writer failure still is a bug, and keeps its old loud 500 treatment.
+            if (e.getCause() instanceof AppendFailed appendFailed) {
+                return new Unavailable(appendFailed.getMessage(), appendFailed.fenced());
+            }
             throw new IllegalStateException("the game host's single writer failed", e.getCause());
         }
     }
 
     /**
      * The writer body (architecture.md §2.3), run with exactly one in flight at a time by
-     * construction (the single-threaded executor). Refused commands return without touching
-     * {@link #current}, {@link #nextSeq}, or {@link #journal} at all.
+     * construction (the single-threaded executor).
+     *
+     * <p><b>A refused command touches NOTHING</b> — it returns without writing {@link #current},
+     * {@link #nextSeq}, or {@link #journal}.
+     *
+     * <p><b>A failed append likewise leaves {@code current}, {@code nextSeq} and the journal exactly
+     * as they were</b> (P2 task 6, plan.md §4 hurdle 1). {@code nextSeq} is necessarily burned
+     * <em>before</em> the append (the append needs to know its own {@code firstSeq} for the insert to
+     * be idempotent — see {@link Journal#append}), so the failure path explicitly un-burns it. That
+     * rollback is safe for one reason and one reason only: {@link Journal#append} is required to be
+     * <b>definitive</b>. If an append could return "maybe committed", rolling back over its seq range
+     * would hand the same seq to the next command while the first is durable — a forked total order,
+     * exactly what {@code GameHostConcurrencyTest} and SSE resume both depend on never happening.
+     *
+     * <p><b>That obligation sits squarely on the {@code Journal} implementation, and it is not free
+     * to satisfy.</b> {@code persistence.PostgresJournal} carries a disambiguation query and an
+     * early-return path specifically to uphold it — an earlier version of that class had a hole where
+     * a batch that had genuinely committed could still make {@code append} throw (a lease revoked
+     * between the commit and its lost acknowledgement), which would have made this rollback run over
+     * a durable range and falsify the paragraph above. It was found in review and closed; see that
+     * class's {@code append} javadoc for the full interleaving. The point for a future reader here:
+     * this rollback is only as sound as the weakest {@code Journal.append} in the codebase, so if you
+     * are writing a new backend, that contract is the thing to get right.
      */
     private SubmitResult applyOnWriter(PlayerId actor, Command command) {
         GameState state = current.get().state();
@@ -182,13 +239,92 @@ public final class GameHost implements AutoCloseable {
             case ReduceResult.Reduced reduced -> {
                 List<Event> events = reduced.events();
                 long firstSeq = nextSeq.getAndAdd(events.size());
-                journal.append(firstSeq, command, events);
+                try {
+                    journal.append(firstSeq, command, events);
+                } catch (RuntimeException e) {
+                    // Safe to un-burn: we are on the single writer thread, `current` has not been
+                    // published, and fanOut has not run — nothing outside this frame has observed
+                    // this seq range. `append` is required to be definitive (committed or not), so
+                    // there is no case where the range is durable and we roll back over it.
+                    nextSeq.addAndGet(-events.size());
+                    throw AppendFailed.of(firstSeq, command, e);
+                }
                 long lastSeq = firstSeq + events.size() - 1;
-                current.set(new Committed(reduced.state(), lastSeq));
+                Committed committed = new Committed(reduced.state(), lastSeq);
+                current.set(committed);
                 List<RedactedEvent> callerEvents = fanOut(firstSeq, events, actor);
+                notifyCommitListeners(committed);
                 yield new Accepted(firstSeq, callerEvents);
             }
         };
+    }
+
+    /**
+     * The writer-internal signal that {@link Journal#append} failed definitively, carrying the
+     * fenced/transient classification {@link #submit} needs to build an {@link Unavailable}. Private
+     * so a durability failure can never be confused with an arbitrary bug escaping the writer, which
+     * must keep failing loudly as a 500.
+     */
+    private static final class AppendFailed extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        private final transient boolean fenced;
+
+        private AppendFailed(String message, boolean fenced, Throwable cause) {
+            super(message, cause);
+            this.fenced = fenced;
+        }
+
+        boolean fenced() {
+            return fenced;
+        }
+
+        static AppendFailed of(long firstSeq, Command command, RuntimeException cause) {
+            // Journal.Fenced is a bare marker declared in `host` precisely so this classification
+            // needs no import of `persistence` (see Journal.Fenced's own note).
+            boolean fenced = cause instanceof Journal.Fenced;
+            String what = fenced
+                    ? "another writer owns this game — this process must stop serving it"
+                    : "the journal could not durably record this command";
+            return new AppendFailed(
+                    what + " (at seq " + firstSeq + ", " + command.getClass().getSimpleName() + "): "
+                            + cause.getMessage(),
+                    fenced, cause);
+        }
+    }
+
+    // -- commit listeners (P2 task 8) --
+
+    /**
+     * Registers {@code listener} to be invoked <b>on the writer thread, after each commit</b>, with
+     * the state that commit published. The seam exists so bookkeeping that must react to committed
+     * state — P2's completion detection, which stamps {@code status = 'COMPLETED'} on the {@code
+     * game} row when the flow stack reaches {@code Frame.GameOverFrame} — can live in {@code
+     * persistence} without {@code host} ever importing it (plan.md §6 decision 6; the ArchUnit JDBC
+     * confinement rule would fail the build otherwise).
+     *
+     * <p><b>Contract for a listener:</b> it must not block (it runs on the single writer, so a slow
+     * listener stalls the whole game) and must not throw. A listener that throws anyway is caught and
+     * logged rather than propagated — <b>bookkeeping must never take down a game that has already
+     * committed</b>. By the time a listener runs, the commit is durable, {@code current} is
+     * published, and fan-out has already been enqueued, so there is nothing left to roll back and
+     * failing the {@code submit} at that point would report a false negative to the caller.
+     */
+    public void onCommit(Consumer<Committed> listener) {
+        commitListeners.add(listener);
+    }
+
+    private void notifyCommitListeners(Committed committed) {
+        for (Consumer<Committed> listener : commitListeners) {
+            try {
+                listener.accept(committed);
+            } catch (RuntimeException e) {
+                LOG.error("a commit listener failed at seq {} — the commit itself stands, "
+                        + "since it was already durable and published before the listener ran",
+                        committed.lastSeq(), e);
+            }
+        }
     }
 
     /**

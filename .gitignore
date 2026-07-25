@@ -2,3 +2,6 @@
 .gradle/
 build/
 .mcp.json
+
+# Local Compose overrides (P3) — committed value lives in .env.example only.
+.env

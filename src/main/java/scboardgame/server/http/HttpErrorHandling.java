@@ -19,10 +19,11 @@ import scboardgame.server.codec.OutboundJson;
  *   <li>{@link ForbiddenException} → 403: well-formed command, wrong player.
  * </ul>
  *
- * <p>422 (engine rule refusal, carrying the {@code Rejection}/{@code RuleId}) is handled inline in
- * {@link CommandHandler} instead — it's a normal, expected {@code SubmitResult} outcome, not an
- * exceptional one, so it doesn't belong in this exception-to-status table. 409 is deliberately
- * unused anywhere in S3: reserved for a genuine future state-conflict, not a rule refusal.
+ * <p>422 (engine rule refusal), 503 and 409 (persistence P2's durability/fencing failures) are all
+ * handled inline in {@link CommandHandler} instead — each is a normal, expected {@code SubmitResult}
+ * outcome, not an exceptional one, so none belongs in this exception-to-status table. 409, reserved
+ * through S6 for "a genuine future state-conflict", is now exactly that: two containers live for
+ * one game.
  */
 public final class HttpErrorHandling {
 

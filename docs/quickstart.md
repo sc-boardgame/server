@@ -31,6 +31,33 @@ working.
 ./gradlew run --args="8080"
 ```
 
+**Or, with Docker Compose** (server + PostgreSQL, durable across restarts):
+
+```bash
+cd server                     # docker-compose.yml lives here
+cp .env.example .env
+docker compose up --build     # listens on 7070; Postgres data lives in the pgdata volume
+```
+
+Building the image directly (not through Compose) has one hard rule: **the build context must be
+the parent directory**, not `server/`. `server/settings.gradle.kts` finds the `rulesEngine`
+sibling checkout by walking up ancestor directories; a build whose context is `server/` alone has
+no ancestor containing `rulesEngine/` to find, and fails at Gradle configuration time before
+compiling a line:
+
+```bash
+cd ..                                        # sc-boardgame/, holding both server/ and rulesEngine/
+docker build -f server/Dockerfile -t sc-board-game-server .
+```
+
+`docker-compose.yml` already sets `context: ..` so `docker compose up` gets this right without
+you thinking about it. The rest of this walkthrough works identically against either the
+`./gradlew run` server or the Compose one — get seat/admin tokens from `docker compose logs
+server` instead of your own terminal. One Compose-specific note: `SCBG_GAME_ID` is left unset, so
+every `docker compose up` (or a crash-triggered `restart: unless-stopped`) provisions a **fresh**
+game rather than resuming the last one — see `README.md`'s "Run with Docker" section to pin a game
+id instead.
+
 On startup it prints the game id, one bearer token per seat, and the admin token:
 
 ```

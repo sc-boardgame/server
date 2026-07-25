@@ -43,10 +43,37 @@ could spoof.
 ## The admin token (provisioning/ops)
 
 `POST /admin/bootstrap` and `POST /admin/snapshot` are gated by a **distinct admin token**, sent as an
-`X-Admin-Token` header (not a seat bearer token). It is a separate 256-bit `SecureRandom` secret,
-checked with a constant-time comparison; a miss maps to HTTP 401. `ServerMain` mints it at startup and
-prints it to stdout alongside the seat tokens — today's only issuance path, since there is no
-token-issuance endpoint in this version.
+`X-Admin-Token` header (not a seat bearer token). It is checked with a constant-time comparison; a
+miss maps to HTTP 401.
+
+**Source of the token (P3):** `ServerMain.resolveAdminToken(String envToken)` reads `SCBG_ADMIN_TOKEN`
+from the environment first — used **verbatim** if set and non-blank, so a manager or
+`docker-compose.yml` can configure a fixed token without scraping stdout. A blank-but-present value is
+treated as absent (never used as the literal token), so a misconfigured empty variable can't silently
+weaken the gate to "no real token required." Only when `SCBG_ADMIN_TOKEN` is unset does `ServerMain`
+fall back to minting a fresh 256-bit `SecureRandom` token, exactly as before P3, and print it to
+stdout alongside the seat tokens — still the only issuance path when no environment override is
+supplied.
+
+## Seat tokens change across a container restart — read this before filing a bug (P3)
+
+**Every seat's bearer token is minted fresh in every container** (`InMemorySeats.mint`, called from
+`ServerMain`'s shared wiring on every start, in every persistence mode). Under the containerized
+deployment model (ch. 1, ch. 6), where restart is the *ordinary* way a game continues, this has a
+concrete operational consequence: a container that dies and is replaced with the same
+`SCBG_GAME_ID` rebuilds an **identical** `GameState` and resumes the `seq` counter correctly — but it
+hands out **different seat tokens**. A client still holding the previous container's token gets a
+plain `401` from the replacement and must obtain a new one out of band; there is no signal from the
+old token that distinguishes "wrong token" from "your token belonged to a container that no longer
+exists." This is verified twice over: `ResumeAcrossRestartTest` asserts it and now runs against real
+PostgreSQL 17 and passes (ch. 6), and a real `docker compose restart server` with `SCBG_GAME_ID`
+pinned independently confirmed new seat tokens being minted on restart during P3's container
+verification (ch. 9) — observed happening in practice, not just in a unit test, and confirmed to be
+this same deliberate behavior rather than a new defect.
+
+This is a deliberate consequence of tokens being in-process state rather than derived data, not a
+resume defect: `Seats` is an interface (below) precisely so a manager can later supply stable,
+signed tokens that survive a restart, with no change needed on the persistence side.
 
 ## The spectator problem (open)
 
@@ -72,3 +99,9 @@ signed/short-lived tokens without changing handler code.
   that.
 - After a `/admin/bootstrap` hot-replace, the seat tokens change (new game, new seats), but the
   observe endpoints (`/api/view`, SSE) are not yet registry-aware (ch. 2) — a documented follow-up.
+- **Seat tokens also change across an ordinary container restart** (P3, see above) — a distinct
+  gotcha from the bootstrap one, and the more operationally significant one under the containerized
+  deployment model (ch. 6), where restart is expected to happen routinely rather than as an admin
+  action.
+- The admin token now has an environment-variable override (`SCBG_ADMIN_TOKEN`); it still has no
+  rotation or revocation of its own beyond restarting the container with a new value.
