@@ -225,7 +225,7 @@ explicitly.
 - [x] Postgres JDBC, Hikari, Flyway (+ the Postgres dialect module) and Testcontainers resolve on Java 24.
 - [x] `scboardgame.server.persistence` exists; the ArchUnit JDBC rule is in place and proven to bite.
 - [x] `V1__initial_persistence.sql` creates all three tables and is present in the built artifact.
-- [x] `Database.open` pools, applies every setting in task 6, and honors `SCBG_DB_MIGRATE` — implemented and unit-inspected; **not yet exercised against a real Postgres** (see "UNVERIFIED" below).
+- [x] `Database.open` pools, applies every setting in task 6, and honors `SCBG_DB_MIGRATE` — **now exercised against a real Postgres 17** (see "Real execution" below; originally implemented and unit-inspected only).
 - [x] `PersistenceConfig` defaults to `MEMORY`; `POSTGRES` misconfiguration fails fast; the password never prints.
 - [x] `BuildInfo` returns build-injected versions with a safe fallback and no runtime `git` call.
 - [x] The Testcontainers harness uses one shared container and skips without Docker.
@@ -241,11 +241,18 @@ connection-leak bugs get written.
 
 ## As implemented (P1 — shipped)
 
+> **Update: Docker later became available on this machine (see `9c018bc` / P2's "Real execution"
+> note) and `MigrationTest`/`SchemaConstraintTest` now run against a real PostgreSQL 17 and pass.**
+> The paragraphs below describe the original, Docker-less implementation pass and are kept for
+> history; treat "Real execution — Docker now available" further down this note as authoritative
+> for current status.
+
 **Result:** `./gradlew clean build` is green: **115 tests total, 109 passed, 6 skipped, 0 failed**
 (up from the 82 pre-existing tests measured on this same machine before P1 — the plan's stated
 baseline of 78 could not be reproduced verbatim here, but every pre-existing test still passes
 unedited; the delta is entirely new P1 tests). The 6 skipped are exactly the two Testcontainers-
-backed classes (`MigrationTest`, `SchemaConstraintTest`) — see "Unverified" below. `./gradlew jar`
+backed classes (`MigrationTest`, `SchemaConstraintTest`) — see "Unverified" below, and "Real
+execution" further down for how that changed. `./gradlew jar`
 was also run standalone and confirmed both `db/migration/V1__initial_persistence.sql` and
 `scboardgame-build.properties` land in `build/libs/sc-board-game-server.jar`.
 
@@ -271,7 +278,7 @@ was also run standalone and confirmed both `db/migration/V1__initial_persistence
 
 ### Corrections found against real dependency versions (task 1)
 
-**None needed a version bump.** All four pinned coordinates from plan.md task 1 —
+**None needed a version bump at the time.** All four pinned coordinates from plan.md task 1 —
 `org.postgresql:postgresql:42.7.7`, `com.zaxxer:HikariCP:5.1.0`, `org.flywaydb:flyway-core:10.20.1`
 + `org.flywaydb:flyway-database-postgresql:10.20.1`, and
 `org.testcontainers:postgresql`/`junit-jupiter:1.20.4` — resolved cleanly against the Java 24
@@ -279,6 +286,10 @@ toolchain (`./gradlew dependencies --configuration runtimeClasspath` /
 `--configuration testRuntimeClasspath`, verified before writing any code) and compiled/ran without
 issue. The plan's warning about Flyway 10 needing the separate `-database-postgresql` dialect
 module in a `runtimeOnly` block turned out to be exactly correct and necessary — it *is* required.
+**Later correction:** once Docker became available, `org.testcontainers:postgresql`/`junit-jupiter`
+needed bumping **1.20.4 → 1.21.4** — not because 1.20.4 failed to resolve, but because its
+docker-java could not negotiate Docker 29's API version at all (see P2's "Real execution" note and
+commit `9c018bc`). The four non-Testcontainers coordinates needed no change.
 
 **One addition the plan didn't call out:** `SqlErrors`' "log every retry at WARN" requirement
 (task 7) needs `org.slf4j.Logger`/`LoggerFactory` on the **compile** classpath, not just the
@@ -362,7 +373,7 @@ process-execution API) instead.
   class's schema state leaking into another's, given JUnit doesn't guarantee test-class execution
   order.
 
-### UNVERIFIED — no Docker on this machine
+### UNVERIFIED — no Docker on this machine (original finding; see "Real execution" below)
 
 **This machine has no `docker` or `podman` binary at all**, confirmed before writing any test code.
 `PostgresTestBase.gateOnDockerAvailability()` (a static `@BeforeAll` on the shared base, guaranteed
@@ -396,6 +407,31 @@ for whoever next runs this with Docker available:**
 **Whoever picks up P2 should run this phase's DB-backed tests first, on a machine with Docker,
 before building on top of `Database`/`PersistenceConfig`/the schema** — this note exists precisely
 so that gap isn't silently forgotten.
+
+### Real execution — Docker now available
+
+Docker later became available on this machine (see P2's "Real execution" note and commit
+`9c018bc`, which bumped Testcontainers 1.20.4 → 1.21.4 after Docker 29 rejected 1.20.4's API
+negotiation outright). `MigrationTest` and `SchemaConstraintTest` now run for real against a
+`postgres:17-alpine` Testcontainers instance and pass, as part of the full suite's **190 tests, 190
+passed, 0 skipped, 0 failed**. Each item the previous section flagged as open is resolved:
+
+- `Database.open`'s session/pool settings (task 6) are confirmed applied against a live server —
+  the connection-init SQL runs without error and the tests that depend on a working pool
+  (everything DB-backed) pass.
+- `MigrationTest`'s three assertions (fresh migrate succeeds, migrate-twice is a no-op, validate
+  passes afterward) all pass against real Flyway 10.20.1 running its migration on real PostgreSQL
+  17.
+- `SchemaConstraintTest`'s four constraint assertions (`event_count > 0`, the composite PK, the
+  status `CHECK`, cascade delete) all pass, confirming the predicted `23514`/`23505` SQLStates were
+  right.
+- `PostgresTestBase`'s container lifecycle (image pull, shared-container reuse across classes, the
+  `freshDatabaseConfig` isolation strategy for `MigrationTest`) works as designed — confirmed
+  running, not merely inspected.
+
+No defect was found in any of this phase's own code during real execution — the corrections needed
+were entirely at the harness/tooling layer (Testcontainers version, the availability-gate logging),
+recorded in P2's "Real execution" note since that is where the fix landed.
 
 ### What P2 needs to know
 

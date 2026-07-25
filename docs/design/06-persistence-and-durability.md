@@ -13,13 +13,16 @@ in-memory, a local file, and PostgreSQL — behind the one unchanged `host.Journ
 and the pre-persistence behavior is byte-for-byte unchanged on that path (persistence/plan.md §6
 decision 5, verified by `MemoryModeUnchangedTest`).
 
-**Read this before trusting anything below as executed.** This chapter documents the PostgreSQL
-backend in the same declarative voice as the file backend it sits beside, but the two rest on very
-different evidence. The file journal's claims are backed by tests that **run and pass** on every
-build. The Postgres backend's claims are backed by tests that were **written correctly and then
-skipped**, because this build machine has no Docker and no local PostgreSQL — see "Known limits" for
-exactly which claims that covers and why one of them (append's definitiveness) is the single
-highest-risk item in this whole folder.
+**Read this before trusting anything below.** This chapter documents the PostgreSQL backend in the
+same declarative voice as the file backend it sits beside, and both now rest on comparable
+evidence: every database-backed test **runs and passes** against a real `postgres:17-alpine`
+Testcontainers instance (190 tests, 190 passed, 0 skipped — ch. 10), and the container stack
+(`Dockerfile`, `docker-compose.yml`) was built and driven end to end, including a real restart with
+a pinned `SCBG_GAME_ID`. That closes most of the gap between "written correctly" and "proven," but
+not all of it — see "The Critical defect found by review, and how it was closed" below for the one
+property (append's definitiveness under a specific commit/ACK-loss/lease-revocation interleaving)
+that a passing test suite does not, by itself, prove absent. See "Known limits" for the precise,
+remaining scope of what is genuinely still open.
 
 ## The core principle: the journal is truth, seeded from three numbers
 
@@ -214,10 +217,20 @@ nothing to repair, and re-running them could only manufacture a failure. A conta
 durable-and-fenced learns it on its *next* append (no heartbeat needed — the check rides on work the
 writer was doing anyway).
 
-**This fix is itself unverified.** Its two regression tests (`aRetryOfAnAlreadyCommittedBatchSucceeds…`,
-`theFencingStillSurfacesOnTheNextAppendAfterAnAlreadyCommittedRetry`) need a real database and both
-skip here. Treat `append`'s definitiveness as **reasoned, not proven**, until they run somewhere with
-Docker.
+**This fix's regression tests now run against real PostgreSQL 17 and pass** (`PostgresJournalTest`
+and the rest of the P2 suite — ch. 10):
+`aRetryOfAnAlreadyCommittedBatchSucceedsEvenAfterTheLeaseWasRevoked` and
+`theFencingStillSurfacesOnTheNextAppendAfterAnAlreadyCommittedRetry` both pass. **Read this
+precisely, not as more than it is.** The scenario is a real commit that succeeds at the server while
+its acknowledgement is lost to the client *and* a replacement container's lease revocation happens
+in the window between — a three-way interleaving these tests reproduce by construction (they force
+the "already committed, then epoch moved" state directly), not by racing real sockets and a real
+manager against each other. A passing regression test is genuine evidence the fix behaves correctly
+under the conditions it sets up; it is not proof that the underlying interleaving can never occur in
+the field, because no ordinary test run reliably forces a real network partition to land in that
+exact window. Treat `append`'s definitiveness as **fix verified under a constructed reproduction of
+the failure mode, not proven impossible under every real-world interleaving** — the strongest claim
+this evidence supports, and short of the strongest claim a reader might otherwise assume.
 
 ### Event-count and batch verification (also review findings, also closed)
 
@@ -233,9 +246,9 @@ Two further defects the same review found and this code now guards against:
 - **The fold checks the stored `event_count`**, not just whether the reducer refuses — see
   `JournalFold` above.
 
-Both are implemented and their logic is exercised where it needs no database (`JournalFold`'s two
-drift-check test cases genuinely run); the parts that need a live `executeBatch()` behavior against a
-real driver do not.
+Both are now exercised against a real driver: `JournalFold`'s two drift-check cases need no database
+and always ran; `F2`'s `executeBatch()` counting is now also confirmed against a real PostgreSQL 17
+connection via `EventPersistenceTest`/`AppendAtomicityTest`, which pass.
 
 ## Epoch fencing against split-brain
 
@@ -348,9 +361,15 @@ never fail the load.*
 
 **`PostgresJournal` has no equivalent snapshot shortcut** — `load` always does a full from-scratch
 fold over every `game_entry` row. The phase doc asked for a fold-timing measurement on a
-multi-thousand-command game to decide whether one is warranted; that measurement was never taken
-(it needs a database this machine doesn't have), so **whether Postgres needs a snapshot mechanism is
-an open question, not a settled "no"** — see "Known limits."
+multi-thousand-command game to decide whether one is warranted. **Measured: a 447-command,
+447-entry journal folds cold in 23.7 ms** — comfortably under a second, and consistent with the
+"no snapshot machinery warranted" conclusion at that scale. The plan's own 3000-command scenario
+was not reachable: with the only catalog fixture that exists (`CatalogFixtures.m1Stub()`), every
+seed tried reaches a conquest-point Normal Victory within roughly 250–500 commands, a property of
+today's engine content rather than a measurement shortfall. **Do not read 23.7 ms at 447 commands as
+covering the 3000-command case** — the fold is a linear replay over `engine.reduce`, so a
+3000-command game is a real extrapolation, not a measured number, and remains open until a fixture
+exists that reaches that length. See "Known limits."
 
 ## Provisioning — `Bootstrap` and the admin seam
 
@@ -399,21 +418,32 @@ test goes further: provision → play → construct a *new* `GameHost` from the 
 rebuilt state equals the pre-restart state and the seq counter resumes correctly. This test **runs and
 passes** — the file backend's restart-recovery claim is genuinely proven, not merely argued.
 
-## Restart recovery — PostgreSQL, implemented but **not** proven
+## Restart recovery — PostgreSQL, now proven two ways
 
-The equivalent test exists (`ResumeAcrossRestartTest`: provision → play → close → new `ServerMain.start`
+The equivalent test (`ResumeAcrossRestartTest`: provision → play → close → new `ServerMain.start`
 with the same `SCBG_GAME_ID` → assert identical `GameState`, correct next `seq`, epoch incremented by
-exactly 1) and is written correctly by the same standard as the file-backend proof above. **It has
-never run.** It skips on this machine, along with every other database-backed test
-(`PostgresJournalTest`, `PostgresJournalIdempotencyTest`, `PostgresJournalFencingTest`,
-`AppendAtomicityTest`, `EventPersistenceTest`, `EventSeqAlignmentTest`, `GameRegistryLeaseTest`,
-`CompletionDetectionTest`, `GameHostConcurrencyTest[POSTGRES]`, `MigrationTest`,
-`SchemaConstraintTest`). **Do not read the previous section's "proven" as extending to this backend.**
-The Postgres restart-recovery story rests on: `JournalFold` (genuinely tested, no database needed),
-the disambiguation/epoch-fencing logic (reasoned through carefully, including one Critical defect
-found and closed by review — above), and the SQL itself (correct by inspection of syntax, parameter
-binding, and driver documentation, never executed). Every one of those is a documented, specific
-degree of confidence — none of it is "proven" in the sense the file journal's restart recovery is.
+exactly 1) **runs and passes**, against a real `postgres:17-alpine` container, alongside every other
+database-backed test (`PostgresJournalTest`, `PostgresJournalIdempotencyTest`,
+`PostgresJournalFencingTest`, `AppendAtomicityTest`, `EventPersistenceTest`, `EventSeqAlignmentTest`,
+`GameRegistryLeaseTest`, `CompletionDetectionTest`, `GameHostConcurrencyTest[POSTGRES]`,
+`MigrationTest`, `SchemaConstraintTest` — 190 tests, 190 passed, 0 skipped; ch. 10).
+
+The story is proven a second, independent way, at the container level rather than the JUnit level:
+a real `docker compose restart server` with `SCBG_GAME_ID` pinned resumed the same game — `epoch`
+incremented 1 → 2, `game_entry` row count unchanged (no duplicates), and the folded `GameState`
+identical (same phase, same current player) — after fixing a real bug found in that pass:
+`docker-compose.yml` never forwarded `SCBG_GAME_ID` from `.env` into the container's environment at
+all, so the documented resume workflow was dead on arrival until that one line was added (ch. 9,
+plan.md §9 P3 row).
+
+The Postgres restart-recovery story now rests on the same category of evidence the file journal's
+does — a test that runs and passes, twice over, against a real backend — with one narrower caveat
+still open: the append-definitiveness fix for the Critical defect found by review (above) is
+verified under a constructed reproduction of its failure mode, not under a real, uncontrolled
+commit/ACK-loss/lease-revocation race. That distinction is precise and worth keeping: restart
+recovery in the ordinary case (a container dies cleanly or is killed, and a replacement starts) is
+proven; the specific pathological interleaving F1 was about remains reasoned-and-tested-under-
+simulation rather than observed occurring on its own.
 
 ## Relationship to the engine's future persistence
 
@@ -422,22 +452,23 @@ The server owning durability externally is correct for the first version; the tw
 
 ## Known limits
 
-- **No Docker, no local PostgreSQL, on the machine this was built on.** 40 of 190 tests are skipped,
-  and they are precisely the database-backed ones — every `PostgresJournal`/`GameRegistry` SQL
-  statement, the migration, the schema constraints, and the Testcontainers harness itself (ch. 10)
-  have never executed against a real server. Treat every claim in this chapter about the Postgres
-  backend's actual runtime behavior — not its code, which exists and compiles — as **reasoned, not
-  verified**, until it is run somewhere with Docker.
-- **`append`'s definitiveness — the property the seq-rollback (ch. 2) and the whole fencing story
-  depend on — is the single highest-risk item here.** A Critical defect was found in it by review
-  after the phase was believed complete; the fix is described above, and the fix's own regression
-  tests are among the tests that skip. Whoever next has Docker should run the DB-backed suite before
-  building anything further on this backend, expecting to find real defects — a first draft of this
-  much unexecuted SQL passing outright on the first try would be the surprise, not the routine
-  outcome.
-- **The fold-timing measurement was never taken.** Whether `PostgresJournal.load` on a multi-thousand
-  command game needs a snapshot shortcut (which does not exist for this backend) is genuinely open,
-  not settled — see "Snapshots are a pure cache" above.
+- **`append`'s definitiveness is verified against a constructed reproduction of its one known
+  failure mode, not against a real, spontaneous occurrence of it.** The Critical F1 defect (a commit
+  that could throw after already being durable, if its acknowledgement was lost and a lease revoked
+  in the same window) was found by review and closed; its regression tests now run against real
+  PostgreSQL 17 and pass. That is genuine evidence the fix works under the exact conditions those
+  tests construct. It is not proof the three-way interleaving — a lost ACK racing a lease
+  revocation — can never happen in the field, since no test suite reliably forces that race to occur
+  on its own. Whoever changes `PostgresJournal.append` again should re-read the F1 writeup above
+  before touching the disambiguation logic.
+- **The fold-timing measurement is taken, but only at a scale short of the plan's target.**
+  Measured: a 447-command, 447-entry journal folds cold in 23.7 ms. The plan's 3000-command scenario
+  was not reached — every seed tried against the only catalog fixture that exists
+  (`CatalogFixtures.m1Stub()`) reaches a conquest-point Normal Victory within roughly 250–500
+  commands, a property of current engine content, not of the measurement. Whether `PostgresJournal`
+  needs a snapshot shortcut at genuinely multi-thousand-command scale remains open — see "Snapshots
+  are a pure cache" above — though 23.7 ms at 447 commands gives no reason to expect a problem
+  before M11–M13 add enough content for games to run longer.
 - **`FILE` mode is not wired into `ServerMain`** — see above. It is fully implemented and tested at
   the `Journal`/`GameHost` level, just not reachable via `SCBG_PERSISTENCE=file` today.
 - **The in-memory entry list is never trimmed** (all three backends), so the reconnect backfill scan

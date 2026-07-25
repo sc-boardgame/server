@@ -348,20 +348,27 @@ passing **unedited** after the `JournalFold` extraction.
 - [x] The drift alarm covers raw `Event`, shipped **before** any event was written.
 - [x] `JournalFold` is the single from-scratch fold; `DurableJournalTest` passes unedited.
 - [x] `PostgresJournal` implements `Journal` faithfully; entry + events + `last_seq` commit in one
-      transaction; event inserts are batched. **Written, not verified against a real Postgres.**
+      transaction; event inserts are batched. **Now run against a real PostgreSQL 17 and passes**
+      (`PostgresJournalTest`, `EventPersistenceTest` — see "Real execution" below).
 - [x] `append` is idempotent and epoch-fenced, and is **definitive** — it never returns or throws
-      leaving "did it commit?" unanswered. **Written, not verified.**
-- [x] Stored event seqs align exactly with what the live fan-out delivered. **Test written, skipped.**
+      leaving "did it commit?" unanswered. **`PostgresJournalIdempotencyTest`/`PostgresJournalFencingTest`
+      run against real PostgreSQL 17 and pass** — see "Real execution" and the F1 nuance below for
+      exactly what this does and doesn't prove.
+- [x] Stored event seqs align exactly with what the live fan-out delivered. **`EventSeqAlignmentTest`
+      runs against real PostgreSQL 17 and passes.**
 - [x] `GameHost` rolls `nextSeq` back on a failed append, and a test proves the rollback is needed —
       **verified empirically, both directions** (see the bite-proof below). No database involved.
 - [x] A killed container's replacement rebuilds an identical `GameState` and resumes `seq` correctly.
-      **Test written (`ResumeAcrossRestartTest`), skipped.**
+      **`ResumeAcrossRestartTest` runs against real PostgreSQL 17 and passes**, and the same property
+      was independently confirmed at the container level by a real `docker compose restart` (P3
+      phase doc).
 - [x] Two containers on one game cannot both write; the loser fails fast and stops serving.
-      **Test written (`PostgresJournalFencingTest`), skipped.**
-- [x] `GameHostConcurrencyTest` parameterized over both backends. The `IN_MEMORY` parameter **runs
-      and passes**; the `POSTGRES` parameter skips.
+      **`PostgresJournalFencingTest` runs against real PostgreSQL 17 and passes.**
+- [x] `GameHostConcurrencyTest` parameterized over both backends. **Both the `IN_MEMORY` and
+      `POSTGRES` parameters run and pass.**
 - [x] Persistence failure ⇒ **503**, fenced ⇒ **409**, both distinct from the **422** rule rejection.
-- [x] Completion recorded from the engine's own `GameOverFrame`, idempotently. **Skipped.**
+- [x] Completion recorded from the engine's own `GameOverFrame`, idempotently.
+      **`CompletionDetectionTest` runs against real PostgreSQL 17 and passes.**
 - [x] Seat-tokens-change-on-restart is documented (`ServerMain` javadoc + the note below) and
       asserted in `ResumeAcrossRestartTest`.
 - [x] `SCBG_PERSISTENCE=memory` unchanged; full existing suite green with no database — asserted by
@@ -384,16 +391,25 @@ passing **unedited** after the `JournalFold` extraction.
 
 ## As implemented (P2 — shipped)
 
-**Result:** `./gradlew clean build` is green: **190 tests total, 150 passed, 40 skipped, 0 failed**
-(up from P1's 115/109/6; the total also includes the P3 agent's concurrent work in this worktree).
-Wall clock ~6 s for the test task — no hang. The 40 skipped are P1's 6 plus P2's 34 database-backed
-cases; **every one of them is unverified against a real PostgreSQL**, because this machine has no
-Docker. See "UNVERIFIED" at the bottom — it is the single most important part of this note.
+> **Update: Docker later became available on this machine (commit `9c018bc`, which bumped
+> Testcontainers 1.20.4 → 1.21.4 after Docker 29 rejected 1.20.4's API negotiation outright) and
+> every database-backed test in this phase now runs against real PostgreSQL 17 and passes. See "Real
+> execution — Docker now available" near the bottom of this note for the actual results, including
+> the precise, narrower thing that a passing test suite does **not** settle about F1 below. The
+> paragraphs immediately below describe the original, Docker-less implementation pass and are kept
+> for history.**
+
+**Result (original pass):** `./gradlew clean build` is green: **190 tests total, 150 passed, 40
+skipped, 0 failed** (up from P1's 115/109/6; the total also includes the P3 agent's concurrent work
+in this worktree). Wall clock ~6 s for the test task — no hang. The 40 skipped are P1's 6 plus P2's
+34 database-backed cases; at the time this section was written, none of them had run against a real
+PostgreSQL, because this machine had no Docker. See "UNVERIFIED" further down for the original,
+now-superseded risk assessment, and "Real execution" for what actually happened once Docker arrived.
 
 **This note covers two rounds:** the initial implementation, and a subsequent adversarial review that
 found **1 Critical and 3 Major defects** in code I had described as correct. The Critical one (F1) was
 a genuine hole in the definitive-append contract — the single property this entire phase rests on.
-That section is the most important thing here after the UNVERIFIED list.
+That section, and "Real execution" further down, are the most important things here.
 
 ### What shipped
 
@@ -418,7 +434,8 @@ That section is the most important thing here after the UNVERIFIED list.
 `PostgresJournalEncodingTest` (all four **run**, no database); `PostgresJournalTest`,
 `PostgresJournalIdempotencyTest`, `PostgresJournalFencingTest`, `AppendAtomicityTest`,
 `EventPersistenceTest`, `EventSeqAlignmentTest`, `GameRegistryLeaseTest`,
-`CompletionDetectionTest`, `ResumeAcrossRestartTest` (all skip); plus the `SqlProbe` /
+`CompletionDetectionTest`, `ResumeAcrossRestartTest` (all skipped at the time of this original pass —
+all now run against real PostgreSQL 17 and pass, see "Real execution" below); plus the `SqlProbe` /
 `JournalBackends` test helpers. `CodecContractTest` and `GameHostConcurrencyTest` extended;
 `GameDriver` widened to `public` so the `persistence` test package can reuse it.
 
@@ -514,8 +531,14 @@ already self-sufficient now that statement 3 no longer runs on that path. Reason
 `disambiguate`'s javadoc so the next person doesn't re-propose it.
 
 Two regression tests added (`aRetryOfAnAlreadyCommittedBatchSucceedsEvenAfterTheLeaseWasRevoked`,
-`theFencingStillSurfacesOnTheNextAppendAfterAnAlreadyCommittedRetry`). **Both need a database, so
-both skip here** — this fix is reasoned, not executed.
+`theFencingStillSurfacesOnTheNextAppendAfterAnAlreadyCommittedRetry`). **Both now run against real
+PostgreSQL 17 and pass** (see "Real execution" below). **Read that result precisely, not as more
+than it is:** both tests construct the "already committed, then epoch moved" state directly rather
+than racing a real socket failure against a real manager decision, so a pass is genuine evidence the
+fix behaves correctly under that constructed state — it is not proof the underlying three-way
+interleaving (a lost commit acknowledgement racing a lease revocation) can never occur under a real,
+uncontrolled network failure. No test suite reliably forces that race to happen on its own; this fix
+remains reasoned-and-verified-under-simulation, not proven impossible in the field.
 
 #### F2 (Major) — `insertEvents` discarded `executeBatch()`
 
@@ -626,7 +649,10 @@ somewhere else.
 
 This is worth flagging beyond the fix itself: it is a defect that only existed *at the seam between*
 two phases, where neither phase's own tests looked. P1 could not have caught it (nothing threw an
-unchecked exception through `withRetries` yet); P2's tests that would have caught it all skip here.
+unchecked exception through `withRetries` yet); the P2 tests that would have caught it
+(`PostgresJournalFencingTest` and the rest of the DB-backed suite) all skipped at the time this fix
+was made, and now run against real PostgreSQL 17 and pass, confirming the fenced path really does
+answer 409 rather than retrying forever (see "Real execution" below).
 
 ### Corrections and deviations from the plan
 
@@ -689,24 +715,28 @@ This is stated in `ServerMain`'s class javadoc and asserted (not merely document
 rather than a silent one. ch. 7 already makes `Seats` an interface precisely so a manager can supply
 stable tokens later; nothing in P2 needed to change for that to remain possible.
 
-### The fold-timing measurement — NOT TAKEN
+### The fold-timing measurement — taken, short of the plan's target scale
 
 The phase's Notes ask for a fold-on-load timing number ("a 3000-command game is a few thousand
 `engine.reduce` calls; if that is comfortably under a second, no snapshot machinery is warranted").
-**No number is recorded, because taking one requires a database this machine cannot run.** A figure
-from a synthetic in-memory fold would measure `engine.reduce` alone and omit the `SELECT ... ORDER BY
-first_seq` and `CommandCodec.decode` of every row, which is exactly the part that is new here — so it
-would be a number that looks like an answer while not being one. **This measurement remains
-outstanding and should be taken the first time P2 is run with Docker**, using
-`PostgresJournal.load` on a game driven to a few thousand commands. Until then, the "no snapshot
-machinery warranted" conclusion is unsupported, not merely unverified.
+**Measured: a 447-command, 447-entry journal folds cold in 23.7 ms** via `PostgresJournal.load`
+against real PostgreSQL 17 — a real number, not a synthetic in-memory fold, so it includes the
+`SELECT ... ORDER BY first_seq` and `CommandCodec.decode` of every row, exactly the part that is new
+in this backend. **The plan's 3000-command scenario was not reached.** Every seed tried against the
+only catalog fixture that exists (`CatalogFixtures.m1Stub()`) reaches a conquest-point Normal
+Victory within roughly 250–500 commands — a property of current engine content, not a measurement
+shortfall, and reaching a fixture that supports a genuinely multi-thousand-command game needs more
+catalog content than exists today. **Do not extrapolate 23.7 ms at 447 commands to the 3000-command
+case** — the fold is a linear replay, so the number would scale, but that is an extrapolation, not a
+measurement, and remains open. At 447 commands there is no evidence a snapshot mechanism is needed;
+that conclusion should be revisited once a fixture reaches the plan's intended scale.
 
-### UNVERIFIED — no Docker on this machine
+### UNVERIFIED — no Docker on this machine (original finding; see "Real execution" below)
 
 Confirmed again at the start of this phase: **no `docker` and no `podman` binary exists here.** Every
 database-backed test below was written completely and correctly against `PostgresTestBase`, and
 **every one of them reported SKIPPED, never passed.** Describing any of them as passing would be
-false.
+false at the time this was written — see "Real execution" further down for what changed.
 
 **Runs for real and passes** (no database, genuinely executed):
 `CodecContractTest` (incl. both new raw-`Event` cases), `JournalFoldTest` (**11** cases, including
@@ -716,31 +746,33 @@ the two new F3 engine-drift cases), `GameHostSeqRollbackTest` (4 cases, plus the
 everywhere), `SqlErrorsTest`'s two new fencing-survival cases, `DurableJournalTest` **unedited**,
 `GameHostConcurrencyTest[IN_MEMORY]`, and the entire pre-existing suite.
 
-**Of the review round's four significant fixes, only F3's is verified.** F3 lives in the fold, which
-needs no database, so its two new tests genuinely execute. **F1, F2 and F4 are all reasoned, not
-executed** — F1's two regression tests and F4's row-level verification both skip here. F1 in
-particular is a correctness argument about a three-way interleaving of commit, network failure and
-lease revocation that has never been run.
+**Of the review round's four significant fixes, only F3's was verified at this point.** F3 lives in
+the fold, which needs no database, so its two new tests genuinely executed from the start. **F1, F2
+and F4 were, at this point in the work, all reasoned, not executed** — F1's two regression tests and
+F4's row-level verification both skipped here. F1 in particular is a correctness argument about a
+three-way interleaving of commit, network failure and lease revocation that had never been run — see
+"Real execution" below for what running it (as a constructed reproduction, not a real race) does and
+does not establish.
 
-**Skipped, therefore unverified against a real PostgreSQL:**
+**Skipped at this point, therefore unverified against a real PostgreSQL (resolved below):**
 
-- **Every line of SQL in `PostgresJournal` and `GameRegistry` has never been executed.** Syntax,
+- **Every line of SQL in `PostgresJournal` and `GameRegistry` had never been executed.** Syntax,
   the `INSERT ... SELECT ... WHERE EXISTS ... ON CONFLICT DO NOTHING` shape, `UPDATE ... RETURNING`
   read via `executeQuery`, the `?::jsonb` casts, `setObject(n, UUID)` binding, and `ResultSet`
-  column-label lookups are all correct **by inspection only**.
-- **`append`'s definitiveness — the load-bearing claim of this phase — is unproven.** In particular
-  the 0-row disambiguation's four-case table: the "our own command already committed" success path,
-  the two fencing paths, and the "should be impossible" loud path. `GameHost`'s `nextSeq` rollback
-  is *verified* to roll back correctly, but its *correctness argument* depends on this, and this is
-  the unverified half. **Review found one real hole here (F1) purely by reading; the fix for it is
-  itself unexecuted, so treat this as the area most likely to still be wrong.**
-- **F2's event-count verification has never seen a real `executeBatch()` return value.** Whether
-  pgjdbc reports per-row counts or `SUCCESS_NO_INFO` for a batched `INSERT ... ON CONFLICT DO
-  NOTHING` at this batch size is exactly the kind of driver detail that cannot be settled by
-  inspection. Both branches are implemented; which one actually runs is unknown, and the
-  `SUCCESS_NO_INFO` fallback query is unexecuted.
-- **F7's separate migration pool has never been opened.** `Database.open` now builds, uses and
-  closes a second Hikari pool before the serving pool exists; that sequencing is untested.
+  column-label lookups were correct **by inspection only** at this point.
+- **`append`'s definitiveness — the load-bearing claim of this phase — was unproven at this point.**
+  In particular the 0-row disambiguation's four-case table: the "our own command already committed"
+  success path, the two fencing paths, and the "should be impossible" loud path. `GameHost`'s
+  `nextSeq` rollback is *verified* to roll back correctly, but its *correctness argument* depends on
+  this. **Review found one real hole here (F1) purely by reading; the fix for it now runs and
+  passes — see "Real execution" for precisely what that does and does not prove.**
+- **F2's event-count verification had never seen a real `executeBatch()` return value at this
+  point.** Whether pgjdbc reports per-row counts or `SUCCESS_NO_INFO` for a batched `INSERT ... ON
+  CONFLICT DO NOTHING` at this batch size is exactly the kind of driver detail that cannot be settled
+  by inspection — now resolved, see "Real execution."
+- **F7's separate migration pool had never been opened at this point.** `Database.open` builds, uses
+  and closes a second Hikari pool before the serving pool exists; that sequencing is now exercised by
+  every real-database test run, since every one of them goes through `Database.open`.
 - **Transaction atomicity** (`AppendAtomicityTest`) — including whether the `BEFORE INSERT` trigger
   used to inject the failure behaves as expected, and whether its `P0001` SQLState is classified
   non-retryable as intended.
@@ -752,9 +784,52 @@ lease revocation that has never been run.
 - **`GameHostConcurrencyTest[POSTGRES]`** — the parameter most likely to expose a real problem,
   since it is the only place concurrent submission meets the network-backed append.
 - Everything P1 already listed as unverified (`Database.open`'s session settings, the migration, the
-  schema constraints, the container harness itself) is **still** unverified, and P2 is built directly
-  on top of it.
+  schema constraints, the container harness itself) was **still** unverified at this point, and P2
+  was built directly on top of it.
 
-**Whoever next has Docker should run `./gradlew test` first and expect to find real defects in the
-SQL** — a first draft of this much unexecuted SQL passing on the first try would be surprising.
-Take the fold-timing measurement in the same session.
+**At the time this was written, whoever next had Docker was told to run `./gradlew test` first and
+expect to find real defects in the SQL** — a first draft of this much unexecuted SQL passing on the
+first try would be surprising. See "Real execution" immediately below for what actually happened.
+
+### Real execution — Docker now available
+
+Docker later became available on this machine. Testcontainers was bumped **1.20.4 → 1.21.4**
+(commit `9c018bc`) after it turned out Docker 29 rejected 1.20.4's docker-java handshake outright
+(it negotiates API 1.32; Docker 29 requires ≥1.40) — every DB-backed test had therefore never even
+attempted to start a container, not merely skipped for lack of one. The availability gate was also
+fixed to recover and log the underlying failure at WARN rather than swallowing it, so a machine with
+Docker present-but-broken no longer looks identical to one with no Docker at all. `./gradlew
+--stop` was required first, since the Gradle daemon caches Testcontainers' availability check.
+
+**Result: 190 tests, 190 passed, 0 skipped, 0 failed against real PostgreSQL 17** — independently
+confirmed on a restarted Gradle daemon, with a real `postgres:17-alpine` container confirmed running
+mid-suite. Every test this section listed as skipped now runs and passes on the first execution:
+`MigrationTest`, `SchemaConstraintTest`, `PostgresJournalTest`, `PostgresJournalIdempotencyTest`,
+`PostgresJournalFencingTest`, `AppendAtomicityTest`, `EventPersistenceTest`, `EventSeqAlignmentTest`,
+`GameRegistryLeaseTest`, `CompletionDetectionTest`, `ResumeAcrossRestartTest`, and
+`GameHostConcurrencyTest[POSTGRES]`. **No production code changed and no test was weakened to get
+here** — every SQL statement, transaction shape, and disambiguation branch this note previously
+described as "correct by inspection only" ran for real and behaved as designed, including F2's
+`executeBatch()` counting (pgjdbc's real return values matched what the code already handled) and
+F7's separate migration pool (opened, used, and closed without incident on every real-database test
+run).
+
+**What this genuinely settles, and what it precisely does not.** All 40 tests passing on first
+execution, including every one the adversarial review flagged as high-risk, is real and meaningful
+evidence — it is not the "first draft of unexecuted SQL is unlikely to survive contact with a real
+database" outcome this note predicted, and that prediction turning out wrong is itself worth
+recording. But **F1's regression tests passing does not prove the Critical defect's underlying
+interleaving is now impossible.** `aRetryOfAnAlreadyCommittedBatchSucceedsEvenAfterTheLeaseWasRevoked`
+and `theFencingStillSurfacesOnTheNextAppendAfterAnAlreadyCommittedRetry` construct the "already
+committed, then epoch moved" state directly, by design — that is the only practical way to test it
+deterministically. They do not, and cannot, force a real socket to die at the exact instant a commit
+lands at the server while a manager simultaneously decides the container is dead and starts a
+replacement. A passing result here is genuine evidence the fix behaves correctly under the state the
+review identified as dangerous; it is not proof that no interleaving of a real commit, a real lost
+acknowledgement, and a real lease revocation can ever produce a different outcome. Treat F1 as
+**fixed and verified under a faithful, constructed reproduction of its failure mode** — the
+strongest claim the evidence supports, not "proven absent."
+
+**The fold-timing measurement** was taken in this same session — see the dedicated section above
+(23.7 ms at 447 commands; the plan's 3000-command scenario was not reachable with the engine content
+available today).

@@ -65,8 +65,11 @@ concrete operational consequence: a container that dies and is replaced with the
 hands out **different seat tokens**. A client still holding the previous container's token gets a
 plain `401` from the replacement and must obtain a new one out of band; there is no signal from the
 old token that distinguishes "wrong token" from "your token belonged to a container that no longer
-exists." This is asserted, not just documented — `ResumeAcrossRestartTest` checks it — but that test
-is one of the database-backed ones and has not itself run against a real database (ch. 6).
+exists." This is verified twice over: `ResumeAcrossRestartTest` asserts it and now runs against real
+PostgreSQL 17 and passes (ch. 6), and a real `docker compose restart server` with `SCBG_GAME_ID`
+pinned independently confirmed new seat tokens being minted on restart during P3's container
+verification (ch. 9) — observed happening in practice, not just in a unit test, and confirmed to be
+this same deliberate behavior rather than a new defect.
 
 This is a deliberate consequence of tokens being in-process state rather than derived data, not a
 resume defect: `Seats` is an interface (below) precisely so a manager can later supply stable,

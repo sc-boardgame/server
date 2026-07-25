@@ -53,19 +53,36 @@ as it exists today. Every chapter is grounded in the real code (class and endpoi
 ## Status
 
 The server implements phases **S0–S6** (first version) plus the PostgreSQL persistence work
-**P1–P3**; `./gradlew build` is green with **190 tests, 0 failures, 40 skipped**. Engine **M8
+**P1–P3**; `./gradlew build` is green with **190 tests, 190 passed, 0 skipped, 0 failed** —
+including every database-backed test, run for real against **PostgreSQL 17**. Engine **M8
 (combat) completed during the server's construction**, and the server absorbed it exactly as the
 design intended: the S2 drift alarm flagged the new battle commands/events, and a 14-line codec
 registry extension covered them — no structural change (see
 [ch. 8](08-engine-coupling-and-drift.md)).
 
-**The 40 skipped tests are exactly the database-backed ones**, and they matter more than a normal
-skip count: this build machine has no Docker and no local PostgreSQL, so **no line of
-`PostgresJournal`/`GameRegistry` SQL has ever executed, and no container has ever been built or
-run.** The Postgres persistence path (ch. 6, 9) is implemented and reasoned through carefully — an
-adversarial review round even found and closed a Critical hole in the append-definitiveness
-contract (ch. 6) — but every claim about it in this folder is **implemented, not verified against a
-real database**, and is labeled as such at the point a reader would otherwise take it as proven. The
-existing S1–S6 material (memory/file journal, HTTP, SSE, redaction, engine coupling) is unaffected
-and remains exercised by the 150 tests that do run. See each chapter's "Known limits" for the full,
-documented follow-ups.
+**All 40 database-backed tests now run and pass**, against a real `postgres:17-alpine`
+Testcontainers instance: `MigrationTest`, `SchemaConstraintTest`, `PostgresJournalTest`,
+`PostgresJournalIdempotencyTest`, `PostgresJournalFencingTest`, `AppendAtomicityTest`,
+`EventPersistenceTest`, `EventSeqAlignmentTest`, `GameRegistryLeaseTest`, `CompletionDetectionTest`,
+`ResumeAcrossRestartTest`, and `GameHostConcurrencyTest[POSTGRES]`. This required bumping
+Testcontainers 1.20.4 → 1.21.4 (its docker-java could not negotiate Docker 29's API version at
+all, so every DB-backed test had been silently skipping rather than genuinely passing) and fixing
+the availability gate to log the underlying failure at WARN instead of conflating "Docker present
+but broken" with "no Docker" (ch. 10). The container stack (`Dockerfile`, `docker-compose.yml`) was
+also built and run end to end — image build, Compose bring-up, a real 40-command game driven over
+HTTP, and restart-resume via a real `docker compose restart` with a pinned `SCBG_GAME_ID` (epoch
+1→2, no duplicate rows) — see ch. 6 and ch. 9. One real bug was found and fixed in that pass:
+`docker-compose.yml` never forwarded `SCBG_GAME_ID` into the container, so the documented resume
+workflow was dead on arrival.
+
+**What this does *not* mean:** all 40 tests passing on first execution is genuinely good evidence,
+but it is not proof that every reasoned-through defect is now impossible. The Critical F1 defect
+closed during P2's adversarial review (ch. 6) was a hole in the append-definitiveness contract
+that requires a commit to succeed *while* its acknowledgement is lost *and* a lease is revoked in
+the window between — a three-way interleaving no ordinary test run reliably reproduces. F1's
+regression tests now run and pass, which is real evidence the fix behaves correctly under the
+conditions they set up; it is not evidence the interleaving itself has ever been forced to occur.
+See ch. 6 for the precise statement. The existing S1–S6 material (memory/file journal, HTTP, SSE,
+redaction, engine coupling) remains exercised exactly as before. See each chapter's "Known limits"
+for the genuine remaining follow-ups (e.g. the fold-timing measurement, taken at 447 commands but
+not at the plan's 3000-command scale — ch. 6).

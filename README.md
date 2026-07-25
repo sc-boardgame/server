@@ -30,10 +30,14 @@ and this repo is the unit a manager would orchestrate — not the manager itself
 
 ## Status
 
-**First version implemented (phases S0–S6 complete).** A client can drive a whole game (create →
-Setup → a full no-combat round) over HTTP, observe a per-seat-redacted SSE event feed, reconnect
-via `Last-Event-ID`, and the game is durably journalled and restart-recoverable. `./gradlew build`
-is green (78 tests).
+**First version implemented (phases S0–S6 complete), plus PostgreSQL persistence (P1–P3).** A
+client can drive a whole game (create → Setup → a full no-combat round) over HTTP, observe a
+per-seat-redacted SSE event feed, reconnect via `Last-Event-ID`, and the game is durably journalled
+and restart-recoverable — in memory, to a local file, or to a central PostgreSQL database. `./gradlew
+build` is green: **190 tests, 190 passed, 0 skipped, 0 failed**, including every database-backed
+test run for real against **PostgreSQL 17**. The container stack (`Dockerfile` +
+`docker-compose.yml`, see "Run with Docker" below) has been built and driven end to end, including a
+real restart-resume with a pinned `SCBG_GAME_ID`.
 
 The rules engine it wraps is in active development — **M0–M8 are done** (combat completed during
 the server's construction) of M0–M13. When M8 combat landed, the server absorbed it exactly as
@@ -48,7 +52,16 @@ walking up ancestor directories (works from a sibling checkout or a nested workt
 ## Run with Docker
 
 The server also ships as a container, with a `docker-compose.yml` that stands up PostgreSQL
-alongside it so the game is durably persisted (`docs/implementation/persistence/plan.md`).
+alongside it so the game is durably persisted (`docs/implementation/persistence/plan.md`). This has
+been built and run end to end: Postgres reaches healthy, the server connects and migrates, a driven
+game is durably recorded, and a pinned `SCBG_GAME_ID` survives a real `docker compose restart`.
+
+**Prerequisite: BuildKit and Compose, not just `docker`.** A machine with `docker` installed is not
+guaranteed to have the `buildx` or `compose` CLI plugins — confirm `docker buildx version` and
+`docker compose version` both succeed first. Without BuildKit, the build silently falls back to the
+legacy builder, which does not read `Dockerfile.dockerignore` at all (a BuildKit-only,
+per-Dockerfile ignore-file convention this project relies on to keep the build context small) and
+would instead try to read a context-root `.dockerignore` that this repo's layout cannot even commit.
 
 ```bash
 cd server

@@ -87,9 +87,13 @@ batch that actually committed, this rollback would hand the same seq to the next
 first is durable, forking the total order `GameHostConcurrencyTest` and SSE resume both depend on
 never happening. A local `fsync` (`DurableJournal`) gives this for free; a network-backed journal
 does not — `persistence.PostgresJournal` had exactly this hole (a lease-revocation race after an
-acknowledged-but-lost commit) until an adversarial review round found and closed it, and that fix
-is itself unverified against a real database (ch. 6). **This rollback is only as sound as the
-weakest `Journal.append` in the codebase.**
+acknowledged-but-lost commit) until an adversarial review round found and closed it. The fix's
+regression tests now run against real PostgreSQL 17 and pass (ch. 6, ch. 10), which is genuine
+evidence the fix behaves correctly under a constructed reproduction of the failure — but the
+interleaving itself (a lost commit acknowledgement racing a lease revocation) is not one a test
+suite reliably forces to occur on its own, so treat it as verified-under-simulation rather than
+proven impossible in the field (ch. 6 has the precise statement). **This rollback is only as sound
+as the weakest `Journal.append` in the codebase.**
 
 ## `SubmitResult` — three outcomes, not two
 
@@ -155,7 +159,9 @@ is the default (`SCBG_PERSISTENCE=memory`); `DurableJournal` (a local file) and 
 are `Entry(long firstSeq, Command command, List<Event> events)`; `entriesFrom(long seq)` feeds the
 reconnect backfill (ch. 5) identically regardless of backend. `Journal.append`'s contract —
 `Fenced`-markable, and required to be *definitive* — is what the seq-rollback above depends on; see
-ch. 6 for the full contract and which backend's implementation of it is unverified.
+ch. 6 for the full contract and the precise, narrower sense in which `PostgresJournal`'s
+definitiveness fix is verified (under a constructed reproduction of its one known failure mode)
+rather than proven for every conceivable interleaving.
 
 ## `GameStatus`
 

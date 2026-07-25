@@ -55,9 +55,14 @@ not-yet-executed, shape:
   `game` row and starts empty — what `docker compose up` does, and what keeps the server usable
   with no manager at all.
 
-This model is **implemented but not exercised against a real database or a real container** on the
-machine that built it — see ch. 6's and ch. 9's "Known limits". The in-memory, single-process model
-this chapter otherwise describes remains fully exercised and is `SCBG_PERSISTENCE`'s default.
+This model is **implemented and exercised, both at the test level and the container level**: the
+full database-backed test suite runs and passes against real PostgreSQL 17 (190 tests, 190 passed, 0
+skipped), and the container stack itself was built and run end to end — Compose bringing up Postgres
+plus the server, a real 40-command game driven over HTTP and durably recorded, and restart-resume
+via a real `docker compose restart` with a pinned `SCBG_GAME_ID` (epoch incremented, no duplicate
+rows) — see ch. 6's and ch. 9's "Known limits" for the narrower things that remain genuinely open.
+The in-memory, single-process model this chapter otherwise describes remains fully exercised and is
+`SCBG_PERSISTENCE`'s default.
 
 ## The engine boundary — what we get, what we build
 

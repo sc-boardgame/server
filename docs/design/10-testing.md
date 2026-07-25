@@ -94,7 +94,7 @@ a test that would fail loudly if it broke. Tests are grouped by the concern they
   `ServerMain.resolvePort`/`resolveAdminToken` directly (pure functions over their inputs), so it
   needs no environment mutation and genuinely runs.
 
-## Durability — PostgreSQL backend (Testcontainers; **skips without Docker**)
+## Durability — PostgreSQL backend (Testcontainers; genuinely run against PostgreSQL 17)
 
 `PostgresTestBase` (`src/test/java/scboardgame/server/persistence/`) is the shared harness every
 DB-backed test extends:
@@ -102,7 +102,14 @@ DB-backed test extends:
 - **Gated with `Assumptions.assumeTrue(DockerClientFactory.instance().isDockerAvailable())`**, in a
   static `@BeforeAll` that runs before any container field is even constructed — a machine without
   Docker sees these tests reported as **skipped**, never failed and never hung on a socket that will
-  never answer.
+  never answer. **The gate also now recovers and logs the underlying failure at WARN** rather than
+  swallowing it — Docker 29 rejects Testcontainers 1.20.4's docker-java handshake outright (it
+  negotiates API 1.32; Docker 29 requires ≥1.40), and the old gate caught `Throwable` and returned
+  `false` unconditionally, so "Docker present but broken" was indistinguishable from "no Docker at
+  all" and surfaced as a bare `SKIPPED` with no clue why. Bumping to **Testcontainers 1.21.4** (which
+  tries 1.44 and falls back to 1.32) fixed the underlying negotiation; the logging fix means a future
+  regression like this one is diagnosable from plain `./gradlew test` output instead of looking
+  identical to a Docker-less machine.
 - **One singleton `PostgreSQLContainer` for the whole suite**, not one per test class — a static
   field, lazily started, never explicitly stopped (Testcontainers' Ryuk reaper tears it down at JVM
   exit). Postgres costs 2–5 s to start; per-class containers would make the suite unbearable.
@@ -124,23 +131,27 @@ lease state machine, completion detection, and the concurrent-total-order proper
 (seed encode/decode, JSON structural-equality) is deliberately split out from the DB-backed classes so
 it runs everywhere without a container.
 
-**On this build machine, every one of the classes in the previous paragraph is SKIPPED, not
-passing.** There is no Docker and no local PostgreSQL here, so none of that SQL has ever executed —
-see ch. 6's "Known limits" for exactly which claims that leaves unverified, and why `append`'s
-definitiveness (the property `GameHostSeqRollbackTest`, above, depends on) is the single highest-risk
-item among them.
+**Every one of the classes in the previous paragraph now runs and passes**, against a real
+`postgres:17-alpine` Testcontainers instance — confirmed on a restarted Gradle daemon (Testcontainers
+caches its Docker-availability check per daemon, so a stale negative from before the 1.21.4 bump
+would otherwise survive), with the container independently confirmed running mid-suite. See ch. 6's
+"Known limits" for the one thing a passing suite does not settle: `append`'s definitiveness under
+the specific commit/ACK-loss/lease-revocation interleaving behind the Critical F1 defect is verified
+under a constructed reproduction of that state, not under a real, spontaneous race — a distinction
+worth keeping precisely, not blurring into either "unproven" or "proven impossible."
 
 ## Running the suite
 
-`./gradlew build` runs everything: **190 tests, 0 failures, 40 skipped** on this machine — the 40
-being precisely the database-backed classes in the section above. Concurrency- and timing-sensitive
-tests (the `GameHost*`, SSE, and file-durability suites) were each re-run several times during
-development to rule out flakiness. HTTP/SSE tests bind an ephemeral port (`start(0, …)`) and use the
-JDK `HttpClient`, so no external services are needed for anything outside the Postgres suite.
-**A green `./gradlew build` on this machine is not evidence the Postgres backend works** — it is
-evidence everything else still does, and that the Postgres-backed tests didn't fail to *compile*.
-Whoever next runs this with Docker available should expect the DB-backed suite to surface real
-defects on the first run (ch. 6).
+`./gradlew build` runs everything: **190 tests, 190 passed, 0 skipped, 0 failed**, including every
+database-backed class in the section above, against real PostgreSQL 17. Concurrency- and
+timing-sensitive tests (the `GameHost*`, SSE, and file-durability suites) were each re-run several
+times during development to rule out flakiness. HTTP/SSE tests bind an ephemeral port (`start(0,
+…)`) and use the JDK `HttpClient`, so no external services are needed for anything outside the
+Postgres suite. **A green `./gradlew build` is now evidence the Postgres backend's SQL executes
+correctly against a real server** — every `INSERT`/`UPDATE`/`SELECT` in `PostgresJournal` and
+`GameRegistry`, the Flyway migration, and the schema constraints have all run for real and passed on
+first execution. It is not evidence that every reasoned-through failure mode (F1 above) has been
+forced to occur and survived; that remains a narrower, explicitly named exception (ch. 6).
 
 ## What is deliberately *not* tested here
 

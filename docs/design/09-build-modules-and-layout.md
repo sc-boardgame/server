@@ -83,9 +83,13 @@ repository** — `server/` and `rulesEngine/` are two independent checkouts, eac
 A single `COPY .git .git` (the shape a monorepo layout would need) does not work here; `Dockerfile`
 copies each checkout's `.git` to its own path instead (`COPY server/.git server/.git` /
 `COPY rulesEngine/.git rulesEngine/.git`), matching where `generateBuildInfo`'s `git describe` calls
-actually look. This build-context requirement, and the Dockerfile/Compose/`.dockerignore` mechanics
-around it, are unexecuted against a real Docker build on the machine that authored them — see
-ch. 6's and ch. 10's "Known limits."
+actually look. This build-context requirement, and the Dockerfile/Compose/`Dockerfile.dockerignore` mechanics
+around it, have been confirmed against a real Docker build: a parent-context build succeeded
+(context transferred measured at 17.61 MB against ~5.6 GB of sibling decoys — the allowlist
+genuinely bites), and a `server/`-only context build fails, though one layer earlier than this
+doc's own prose predicts — see the persistence plan's P3 phase doc
+(`docs/implementation/persistence/phases/p3-containerization.md`) for the exact error and the
+correction.
 
 ## Dependencies
 
@@ -108,8 +112,13 @@ Kept lean, honoring the engine's ethos:
   (`runtimeOnly`) — schema migration. The separate Postgres dialect module is genuinely required by
   Flyway 10, not merely recommended; the build does not resolve `V1__initial_persistence.sql` against
   Postgres without it.
-- **`org.testcontainers:postgresql:1.20.4`** + **`org.testcontainers:junit-jupiter:1.20.4`**
-  (`testImplementation`) — the Docker-backed test harness (`PostgresTestBase`, ch. 10).
+- **`org.testcontainers:postgresql:1.21.4`** + **`org.testcontainers:junit-jupiter:1.21.4`**
+  (`testImplementation`) — the Docker-backed test harness (`PostgresTestBase`, ch. 10). Bumped from
+  1.20.4 after Docker 29 rejected its docker-java's API negotiation outright (it tried API 1.32;
+  Docker 29 requires ≥1.40); 1.21.4 tries 1.44 first and falls back to 1.32, so older engines still
+  work. Stayed on the 1.x line deliberately — Maven Central publishes no 2.x artifacts for the
+  `postgresql`/`junit-jupiter` modules, so 2.x would be a relocated dependency graph, not a version
+  bump.
 - **`org.slf4j:slf4j-api`** — added explicitly on the **compile** classpath for `SqlErrors`' WARN-level
   retry logging; it was already present transitively (Javalin/Jetty pull it in), but a class that
   references `Logger`/`LoggerFactory` directly needs it declared, not leaked in incidentally through
@@ -144,8 +153,22 @@ than failing.
   each seat's bearer token and the admin token to stdout at startup (or honors `SCBG_ADMIN_TOKEN` if
   set — ch. 7).
 - `docker compose up --build` (from `sc-boardgame/`, the parent directory — see below) — the
-  containerized path: Postgres + the server, wired per `docker-compose.yml`. **Never run on the
-  machine that authored this**, which has no Docker at all — see ch. 6's and ch. 10's "Known limits."
+  containerized path: Postgres + the server, wired per `docker-compose.yml`. **Built and run for
+  real**: Postgres reached healthy, the server started, connected, migrated, and served; a real
+  40-command game was driven over HTTP and durably recorded (`game_entry`=40, `game_event`=67,
+  matching exactly); a pinned `SCBG_GAME_ID` resumed the same game across a real `docker compose
+  restart` (epoch 1→2, no duplicate rows); data survived `down && up`; the image runs as uid 10001,
+  not root. See ch. 6's and ch. 9's persistence plan (`docs/implementation/persistence/plan.md`) for
+  the full verification table.
+- **BuildKit is a prerequisite for the container build, not an optional nicety.** The Compose file's
+  build depends on `Dockerfile.dockerignore`, a BuildKit-only per-Dockerfile ignore-file convention
+  (ch. 6's `.dockerignore`-placement correction) — the legacy pre-BuildKit builder does not read it
+  at all and falls back to a context-root `.dockerignore`, which this repo's layout cannot even
+  commit (`sc-boardgame/` is not a git repository any checkout here can write to). A "Docker is
+  installed" machine is not guaranteed to have the `buildx`/`compose` CLI plugins either — on the
+  machine this was verified against (Docker 29.6.2), neither shipped by default and both had to be
+  installed by hand into `~/.docker/cli-plugins/` (no root needed). Confirm `docker buildx version`
+  and `docker compose version` both succeed before trusting this build.
 
 Requires a Java 24 JDK discoverable by Gradle's toolchain detection (auto-download is off in this
 workspace).

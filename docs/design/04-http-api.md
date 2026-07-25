@@ -78,10 +78,15 @@ journal — conflating a durability failure with a rules refusal would tell a cl
 was illegal, which is both false and unactionable. `409` was reserved through S6 for "a genuine
 future state-conflict"; persistence P2 is that conflict.
 
-**Unverified.** The `409`/`503` mapping itself is exercised by unit tests with a `Journal` test
-double and genuinely passes. Whether a real `PostgresJournal` actually produces a fenced vs.
-transient failure in the field, under the interleavings ch. 6 describes, has never been exercised
-against a real database (ch. 6, ch. 10).
+**Verified at two levels, one gap named precisely.** The `409`/`503` mapping itself is exercised by
+unit tests with a `Journal` test double and passes. `PostgresJournalFencingTest` now also runs
+against real PostgreSQL 17 and confirms a real `PostgresJournal` throws `JournalFencedException`
+when a second writer's epoch fences the first out — the journal-level behavior this HTTP mapping
+relies on (ch. 6, ch. 10). What remains untested is the specific interleaving behind the Critical
+F1 defect (a commit that lands durably while its acknowledgement is lost, racing a lease revocation)
+producing exactly the right HTTP response under a genuine, uncontrolled network failure — F1's
+regression tests reproduce that state directly rather than forcing the race itself, so treat that
+narrow case as reasoned-and-tested-under-simulation, not observed occurring on its own (ch. 6).
 
 ## Request / response shapes
 
