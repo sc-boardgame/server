@@ -3,6 +3,7 @@ package scboardgame.server.stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -183,8 +184,15 @@ class SseChannelTest {
             // reaches a non-owner's wire feed.
             assertEquals(0, otherEvent.get("hand").size(),
                     "a non-owner must see an empty hand for someone else's StartingHandDrawn: " + otherEvent);
-            assertEquals(0, otherEvent.get("combatCardDrawPile").size(),
-                    "a non-owner must see an empty draw pile too: " + otherEvent);
+            // The draw-pile COMPOSITION is now hidden from every viewer (count-only redaction):
+            // the event carries an opaque `combatCardDrawPileSize`, never a `combatCardDrawPile`
+            // array, so no card identity can leak. The size is public/uniform, so the non-owner
+            // sees exactly the same count as the owner.
+            assertNull(otherEvent.get("combatCardDrawPile"),
+                    "the draw-pile array must be absent (count-only redaction): " + otherEvent);
+            assertEquals(ownerEvent.get("combatCardDrawPileSize").asInt(),
+                    otherEvent.get("combatCardDrawPileSize").asInt(),
+                    "combatCardDrawPileSize must be public/uniform across viewers: " + otherEvent);
         } finally {
             ownerFeed.close();
             otherFeed.close();
