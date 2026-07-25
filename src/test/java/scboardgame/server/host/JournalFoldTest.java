@@ -178,6 +178,59 @@ class JournalFoldTest {
                 "the failure must name the third record's own firstSeq, got: " + thrown.getMessage());
     }
 
+    /**
+     * Engine drift that still <em>reduces</em> — the quiet half of the hazard. A recorded command
+     * that now emits a different number of events must fail the fold loudly, naming the seq and both
+     * counts, rather than silently renumbering everything after it.
+     *
+     * <p>Without this check the fold succeeds and the damage surfaces much later and much worse: the
+     * resumed {@code nextSeq} collides with a stored entry, the next append hits {@code ON CONFLICT},
+     * and {@code PostgresJournal.disambiguate} finds a different command at that seq and reports
+     * <b>"another writer owns this game"</b> — sending an operator to hunt a split-brain that does
+     * not exist.
+     */
+    @Test
+    void aRecordWhoseStoredEventCountDisagreesWithTheReducerThrowsNamingBothCounts() {
+        Driven driven = drive();
+        JournalFold.Record original = driven.records().get(1);
+        // Stands in for "the engine now emits one more event for this command than it did when the
+        // journal was written" — the shape of change plan.md §2 says has already happened four times.
+        List<JournalFold.Record> drifted = new ArrayList<>(driven.records());
+        drifted.set(1, new JournalFold.Record(
+                original.firstSeq(), original.eventCount() + 1, original.command()));
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, () ->
+                JournalFold.fromScratch(SEED, drifted, engine));
+
+        assertTrue(thrown.getMessage().contains("firstSeq " + original.firstSeq()),
+                "the failure must name where the journal stopped being foldable, got: " + thrown.getMessage());
+        assertTrue(thrown.getMessage().contains("recorded as emitting " + (original.eventCount() + 1)),
+                "the failure must name the RECORDED count, got: " + thrown.getMessage());
+        assertTrue(thrown.getMessage().contains("emitted " + original.eventCount()),
+                "the failure must name the count today's reducer produced, got: " + thrown.getMessage());
+        assertTrue(thrown.getMessage().contains("NOT a second writer"),
+                "the failure must steer the reader away from a split-brain diagnosis, since that is "
+                        + "exactly where the un-checked version of this bug sends them. Got: "
+                        + thrown.getMessage());
+    }
+
+    /** The drift check must not fire on a healthy journal — every count matches, so the fold succeeds. */
+    @Test
+    void aFaithfullyRecordedEventCountDoesNotTripTheDriftCheck() {
+        Driven driven = drive();
+        for (JournalFold.Record record : driven.records()) {
+            assertTrue(record.eventCount() > 0, "every recorded batch must claim at least one event");
+        }
+
+        JournalFold.Result folded = JournalFold.fromScratch(SEED, driven.records(), engine);
+
+        assertEquals(driven.finalState(), folded.state());
+        for (int i = 0; i < driven.records().size(); i++) {
+            assertEquals(driven.records().get(i).eventCount(), folded.entries().get(i).events().size(),
+                    "the replayed event count must match the recorded one for entry " + i);
+        }
+    }
+
     /** A fold is a pure function of its inputs: folding twice yields equal results. */
     @Test
     void foldingIsPureAndRepeatable() {

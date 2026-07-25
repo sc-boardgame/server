@@ -137,6 +137,14 @@ public final class GameRegistry {
      * failed {@link #acquire} can be reported as "game X is COMPLETED" or "game X does not exist"
      * rather than an unhelpful "could not acquire" — the two call for completely different operator
      * responses.
+     *
+     * <p><b>This runs in its own transaction, so {@code acquire}-then-{@code statusOf} is a race.</b>
+     * A status can change between the two calls, in which case the startup message names a status
+     * that was not the one that actually caused the refusal. That is accepted deliberately: the value
+     * is <em>diagnostic only</em> and never drives a decision — {@link #acquire} returning empty is
+     * what refuses the start, and it does so on a single atomic statement. Widening this to share
+     * {@code acquire}'s transaction would buy nothing but a more precise error string, at the cost of
+     * making the acquire path carry a query it does not need on the success path.
      */
     public Optional<String> statusOf(UUID gameId) {
         return PersistenceException.wrapping("reading status of game " + gameId, () -> db.inTransaction(connection -> {

@@ -21,7 +21,10 @@ import org.flywaydb.core.api.FlywayException;
  *   <tr><td>{@code synchronous_commit}</td><td>{@code on} (left at the server default)</td>
  *       <td>{@code GameHost.submit} promises its caller the command is durable before returning.
  *           Turning this off would silently convert that promise into a lie.</td></tr>
- *   <tr><td>{@code statement_timeout}</td><td>{@value #STATEMENT_TIMEOUT_MS} ms</td>
+ *   <tr><td>{@code statement_timeout}</td>
+ *       <td>{@link PersistenceConfig#statementTimeoutMs()}, default {@value #STATEMENT_TIMEOUT_MS} ms
+ *           — and {@value #MIGRATION_STATEMENT_TIMEOUT_MS} (unlimited) on the separate migration
+ *           pool, see {@link #migrateOrValidate}</td>
  *       <td>A hung statement otherwise wedges the single writer thread, and with it the whole
  *           game.</td></tr>
  *   <tr><td>{@code idle_in_transaction_session_timeout}</td>
@@ -54,8 +57,18 @@ public final class Database implements AutoCloseable {
     /** Hikari {@code connectionTimeout}, in ms (task 6). */
     private static final long CONNECTION_TIMEOUT_MS = 3000;
 
-    /** Postgres {@code statement_timeout}, in ms (task 6). */
+    /**
+     * The default Postgres {@code statement_timeout}, in ms (task 6). The value actually applied is
+     * {@link PersistenceConfig#statementTimeoutMs()}, which defaults to this; the constant is kept
+     * because the class javadoc's table documents the default.
+     */
     private static final int STATEMENT_TIMEOUT_MS = 5000;
+
+    /**
+     * {@code statement_timeout} for the migration pool: {@code 0}, i.e. no limit. See
+     * {@link #migrateOrValidate} for why a migration must not inherit the writer's timeout.
+     */
+    private static final int MIGRATION_STATEMENT_TIMEOUT_MS = 0;
 
     /** Postgres {@code idle_in_transaction_session_timeout}, in ms (task 6). */
     private static final int IDLE_IN_TRANSACTION_TIMEOUT_MS = 10_000;
@@ -82,18 +95,15 @@ public final class Database implements AutoCloseable {
      *         config.migrate()} is {@code false})
      */
     public static Database open(PersistenceConfig config) {
-        HikariDataSource dataSource = buildPool(config);
-        try {
-            migrateOrValidate(dataSource, config.migrate());
-        } catch (RuntimeException e) {
-            // Don't leak a pool nobody will ever close if migration/validation fails startup.
-            dataSource.close();
-            throw e;
+        // Migration runs on its OWN short-lived pool, before the serving pool exists, specifically
+        // so it is not subject to the serving pool's statement_timeout — see migrateOrValidate.
+        try (HikariDataSource migrationPool = buildPool(config, MIGRATION_STATEMENT_TIMEOUT_MS)) {
+            migrateOrValidate(migrationPool, config.migrate());
         }
-        return new Database(dataSource);
+        return new Database(buildPool(config, config.statementTimeoutMs()));
     }
 
-    private static HikariDataSource buildPool(PersistenceConfig config) {
+    private static HikariDataSource buildPool(PersistenceConfig config, int statementTimeoutMs) {
         HikariConfig hikariConfig = new HikariConfig();
         hikariConfig.setJdbcUrl(config.url());
         hikariConfig.setUsername(config.user());
@@ -106,7 +116,7 @@ public final class Database implements AutoCloseable {
         // (see class javadoc) — a single Postgres simple-query execute() can carry several
         // semicolon-separated statements, so all three SETs go in one connectionInitSql.
         hikariConfig.setConnectionInitSql(
-                "SET statement_timeout = " + STATEMENT_TIMEOUT_MS + "; "
+                "SET statement_timeout = " + statementTimeoutMs + "; "
                         + "SET idle_in_transaction_session_timeout = " + IDLE_IN_TRANSACTION_TIMEOUT_MS + "; "
                         + "SET application_name = '" + applicationName.replace("'", "''") + "';");
 
@@ -119,6 +129,20 @@ public final class Database implements AutoCloseable {
         return new HikariDataSource(hikariConfig);
     }
 
+    /**
+     * Runs Flyway on {@code dataSource}, which is deliberately a <b>separate, short-lived pool with
+     * {@code statement_timeout} disabled</b>.
+     *
+     * <p>The serving pool applies its timeout through {@code connectionInitSql}, which Flyway's own
+     * connections would inherit — so a migration taking longer than {@link #STATEMENT_TIMEOUT_MS}
+     * would be killed mid-DDL with {@code 57014 query_canceled}. Today's {@code V1} runs in
+     * milliseconds, so nothing would go wrong; the problem is what happens the first time someone
+     * adds a {@code V2} that backfills a column across a large corpus. It would fail at exactly five
+     * seconds, on a statement that works fine by hand, and the cause — a pool setting that exists to
+     * protect the <em>game writer</em> — is nowhere near where anyone would look. Five seconds is the
+     * right bound for a command on the HTTP path and completely wrong for a schema migration; they
+     * are separate concerns and now have separate pools.
+     */
     private static void migrateOrValidate(DataSource dataSource, boolean migrate) {
         Flyway flyway = Flyway.configure()
                 .dataSource(dataSource)

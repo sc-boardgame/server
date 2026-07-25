@@ -384,11 +384,16 @@ passing **unedited** after the `JournalFold` extraction.
 
 ## As implemented (P2 — shipped)
 
-**Result:** `./gradlew clean build` is green: **176 tests total, 138 passed, 38 skipped, 0 failed**
-(up from P1's 115/109/6). Wall clock ~6 s for the test task — no hang. The 38 skipped are exactly
-P1's 6 plus P2's 32 database-backed cases; **every one of them is unverified against a real
-PostgreSQL**, because this machine has no Docker. See "UNVERIFIED" at the bottom — it is the single
-most important part of this note.
+**Result:** `./gradlew clean build` is green: **190 tests total, 150 passed, 40 skipped, 0 failed**
+(up from P1's 115/109/6; the total also includes the P3 agent's concurrent work in this worktree).
+Wall clock ~6 s for the test task — no hang. The 40 skipped are P1's 6 plus P2's 34 database-backed
+cases; **every one of them is unverified against a real PostgreSQL**, because this machine has no
+Docker. See "UNVERIFIED" at the bottom — it is the single most important part of this note.
+
+**This note covers two rounds:** the initial implementation, and a subsequent adversarial review that
+found **1 Critical and 3 Major defects** in code I had described as correct. The Critical one (F1) was
+a genuine hole in the definitive-append contract — the single property this entire phase rests on.
+That section is the most important thing here after the UNVERIFIED list.
 
 ### What shipped
 
@@ -458,6 +463,146 @@ is the control: the failure was specific to the removed rollback, not a broken t
 
 **This test needs no database** — the failure is injected with a `Journal` test double that throws
 on the *k*-th append — so it runs, and keeps biting, on any machine.
+
+### Adversarial review round — 1 Critical + 3 Majors + 6 Minors, all fixed
+
+Because no SQL could be executed here, the coordinator commissioned an independent review briefed to
+be "the execution that never happened". It cleared most of the risky surface (the `jsonEquals`
+parse-both-sides comparison correctly dodges `jsonb` key-order *and* the `IntNode`/`LongNode` trap;
+`setString` + `?::jsonb` is the right binding; the retry path really does get a fresh connection and
+transaction with no leak; seq alignment matches `fanOut`; parameter indices line up; every
+`Statement`/`ResultSet` is in try-with-resources) — and found the following.
+
+#### F1 (Critical) — `append` could throw over a batch that was already durable
+
+**The definitive-append contract had a hole, and it was in the one place the whole phase rests on.**
+
+Container A holds epoch 1 and appends `firstSeq = 5` with 2 events. The transaction **commits at the
+server**, then the socket dies before the acknowledgement — pgjdbc raises `08006`, which `SqlErrors`
+classifies retryable. Meanwhile a manager decides A is dead and starts container B, which acquires
+epoch 2. On A's retry: statement 1's `WHERE EXISTS (epoch = 1)` no longer matches → 0 rows →
+`disambiguate` correctly finds A's own command stored and returns success → **but the old code then
+re-ran statement 3**, whose `WHERE epoch = 1` matched nothing → `JournalFencedException` → whole
+transaction rolled back → `append` threw.
+
+Seqs 5 and 6 were durable, and yet:
+- `entries.add(...)` never ran, so the in-memory list permanently lacked a batch that *is* in the
+  archive — SSE backfill would skip it;
+- `GameHost.applyOnWriter` rolled `nextSeq` back over a durable range, falsifying its own comment
+  ("there is no case where the range is durable and we roll back over it");
+- the player who made the move got a **409 for something in the permanent record**.
+
+My comment at the throw site stated the false premise outright — *"The entry above proved our lease
+was good"* — when on the `inserted == 0` path the insert returned 0 rows **precisely because the
+lease check may have failed**. Writing that sentence down is what should have exposed it; instead it
+made the wrong thing read as justified.
+
+**Fix.** Statement 1's outcome is now an explicit two-valued `EntryOutcome`, and
+`ALREADY_COMMITTED` **returns immediately without running statements 2 and 3**. The premise that
+those statements needed re-running to repair partial state was simply false: all three share **one
+transaction**, so a durable entry implies durable events and a durable `last_seq`. There is nothing
+to repair, and attempting it could only invent a failure. A container that is durable-and-fenced now
+learns it on its *next* append — which is exactly the intended design (no heartbeat; the check rides
+on the next write). A WARN is logged on that path so the situation is visible.
+
+I **declined** the reviewer's optional suggestion to also match `e.epoch = ?` inside `disambiguate`.
+It sounds like it makes the classification more self-sufficient, but it is actively wrong: a batch
+carrying our command at our seq is durable *regardless of which epoch stamped it*, and filtering it
+out would drop into the "no entry + epoch moved" branch and throw over a durable batch — reintroducing
+F1 by another route. Durability is a property of the row, not of who wrote it. The classification is
+already self-sufficient now that statement 3 no longer runs on that path. Reasoning recorded in
+`disambiguate`'s javadoc so the next person doesn't re-propose it.
+
+Two regression tests added (`aRetryOfAnAlreadyCommittedBatchSucceedsEvenAfterTheLeaseWasRevoked`,
+`theFencingStillSurfacesOnTheNextAppendAfterAnAlreadyCommittedRetry`). **Both need a database, so
+both skip here** — this fix is reasoned, not executed.
+
+#### F2 (Major) — `insertEvents` discarded `executeBatch()`
+
+Statement 1 got a rigorous four-case "never guess" disambiguation; statement 2 threw its return value
+away. With `ON CONFLICT DO NOTHING`, an event that fails to land reports 0 rather than raising — so
+`append` would report success and advance `last_seq` while leaving an entry claiming
+`event_count = N` backed by fewer than N rows. Nothing downstream would notice, because events are
+derived data and never folded on load: the archive would just be quietly wrong forever.
+
+Counts are now verified. On the only path that reaches it (`INSERTED_NOW`, where the entry did not
+exist a moment ago and the composite FK means no event can predate it) **every insert must report
+exactly 1**; a 0 means another entry already owns that `seq` — a real collision — and the throw rolls
+the transaction back, keeping the append definitive. `SUCCESS_NO_INFO` is not treated as
+success-by-default: the code falls back to counting the rows that actually exist in the seq range,
+inside the same transaction. `EXECUTE_FAILED` and a short result array are also handled.
+
+#### F3 (Major) — the fold ignored the stored `event_count`
+
+`JournalFold.foldOnto` advanced `seq` by `reduced.events().size()` and never looked at
+`record.eventCount()`, even though `V1__initial_persistence.sql` stores it precisely as the
+authoritative record of what the reducer emitted at write time.
+
+The failure mode is nastier than it first looks. An engine change makes a recorded command emit 3
+events where it once emitted 2 (plan §2 lists four such changes that have **already happened**, with
+M11–M13 still ahead). The fold silently advances by 3, `GameHost.resumeSeqFrom` returns a colliding
+`nextSeq`, the next append lands on an existing row via `ON CONFLICT`, and `disambiguate` finds a
+*different* command at that seq — so the container reports **"another writer owns this game"**. An
+operator would go hunting a split-brain that does not exist, for what is actually engine drift.
+
+`foldOnto` now throws when the counts disagree, naming the `firstSeq`, both counts, the delta, and
+explicitly stating *"This is engine drift, NOT a second writer"* — steering the reader away from the
+exact misdiagnosis the unchecked version produced. **Two `JournalFoldTest` cases added, and they run
+without a database**, so this one is genuinely verified: the drift case throws with the right
+message, and a healthy journal does not trip the check.
+
+#### F4 (Major) — `GameHostConcurrencyTest[POSTGRES]` never read a row back
+
+Both asserted properties were evaluated against `journal.entriesFrom(0)` — the in-memory
+`CopyOnWriteArrayList` that `PostgresJournal` maintains itself, structurally identical to
+`InMemoryJournal`'s. The parameter would have passed unchanged if every row landed at the wrong
+`seq`, or if no event row were ever written at all. Both the plan and my own note called this the
+parameter most likely to expose a real problem, and it was verifying nothing the in-memory parameter
+did not already cover.
+
+Added `JournalBackends.verifyPersistedTotalOrder`, called at the end of the test body (a no-op for
+the in-memory parameter, so no branching at the call site). It queries the rows: `game_entry` ordered
+by `first_seq` must form one contiguous run from 1 with each entry starting where the previous
+`event_count` ended; `count(game_event)` must equal `sum(event_count)`; `game.last_seq` must match
+the run's end; and stored event seqs must run `1..last_seq` with nothing missing.
+
+#### Minors
+
+- **F5** — the "unreachable" `IllegalStateException` **is** reachable (a concurrent speculative
+  insert that rolls back leaves `ON CONFLICT DO NOTHING` reporting 0 with no row to find). Reworded:
+  it no longer says "unreachable" or accuses the idempotency scheme, and now tells the reader to
+  check for a second live container first. Still throws — with one writer per game it should not
+  happen, so failing loudly remains right.
+- **F6** — `PersistenceConfig.statementTimeoutMs` was dead config that printed in `toString()` as if
+  in effect while `Database` hardcoded its own constant. **Wired through** rather than dropped;
+  behavior is unchanged (both were 5000), but tuning it now does something. Javadoc records that it
+  was briefly decorative.
+- **F7** — `connectionInitSql` applied the 5 s `statement_timeout` to Flyway's connections too.
+  Harmless for `V1`, but a future `V2` that backfills a column would die at exactly five seconds with
+  `57014`, on a statement that works fine by hand, with the cause nowhere near where anyone would
+  look. **Exempted rather than documented**: migration now runs on its own short-lived pool with
+  `statement_timeout = 0`, closed before the serving pool is built. Five seconds is right for a
+  command on the HTTP path and wrong for a schema migration — separate concerns, now separate pools.
+- **F8** — documented both: `acquire`-then-`statusOf` is a two-query race whose value is
+  *diagnostic only* and never drives a decision, and `PostgresJournal.load`'s two independent
+  transactions are safe **only because the caller holds a fresh lease** that has fenced out any
+  other writer — stated as a precondition, with instructions to merge the reads if a future caller
+  ever needs to call it without one.
+- **F9** — `PostgresJournalIdempotencyTest` now asserts `journal.size() == 1`, and `append` no longer
+  double-records in memory: a second identical call left two `Entry` objects for one durable row,
+  which `resumeSeqFrom` and SSE backfill would read as two committed batches. "The database is
+  idempotent and the cache in front of it is not" is exactly the asymmetry that surfaces much later
+  as an unexplainable duplicate. Also fixed the `contains("1")` assertion that could never fail
+  because the message embeds a UUID — it now matches `"seq 1 of game"`.
+- **F10** — `JournalBackends` documents that its callers deliberately do not truncate (they cannot
+  and must not), that isolation comes from a fresh `game_id` per call, and that this holds only while
+  JUnit parallel execution is off.
+- **Doc drift** — the `commitBatch` comment justifying re-running statements 2 and 3 by "a crash
+  between them on that earlier attempt" described a window that cannot exist, since all three are in
+  one transaction. The comment is gone along with the code it justified (F1), and `GameHost`'s
+  rollback comment has been reconciled: it now names the fact that the obligation sits on the
+  `Journal` implementation, that a hole existed there, and that the rollback is only as sound as the
+  weakest `append` in the codebase.
 
 ### A real bug found in P1's `SqlErrors` — fixed, with a regression test
 
@@ -564,12 +709,18 @@ database-backed test below was written completely and correctly against `Postgre
 false.
 
 **Runs for real and passes** (no database, genuinely executed):
-`CodecContractTest` (incl. both new raw-`Event` cases), `JournalFoldTest` (9 cases),
-`GameHostSeqRollbackTest` (4 cases, plus the bite-proof above), `MemoryModeUnchangedTest` (5 cases),
-`PostgresJournalEncodingTest` (7 cases — `jsonEquals`/`decodeSeed`, deliberately split out of the
-DB-backed classes so they execute everywhere), `SqlErrorsTest`'s two new fencing-survival cases,
-`DurableJournalTest` **unedited**,
+`CodecContractTest` (incl. both new raw-`Event` cases), `JournalFoldTest` (**11** cases, including
+the two new F3 engine-drift cases), `GameHostSeqRollbackTest` (4 cases, plus the bite-proof above),
+`MemoryModeUnchangedTest` (5 cases), `PostgresJournalEncodingTest` (7 cases —
+`jsonEquals`/`decodeSeed`, deliberately split out of the DB-backed classes so they execute
+everywhere), `SqlErrorsTest`'s two new fencing-survival cases, `DurableJournalTest` **unedited**,
 `GameHostConcurrencyTest[IN_MEMORY]`, and the entire pre-existing suite.
+
+**Of the review round's four significant fixes, only F3's is verified.** F3 lives in the fold, which
+needs no database, so its two new tests genuinely execute. **F1, F2 and F4 are all reasoned, not
+executed** — F1's two regression tests and F4's row-level verification both skip here. F1 in
+particular is a correctness argument about a three-way interleaving of commit, network failure and
+lease revocation that has never been run.
 
 **Skipped, therefore unverified against a real PostgreSQL:**
 
@@ -581,7 +732,15 @@ DB-backed classes so they execute everywhere), `SqlErrorsTest`'s two new fencing
   the 0-row disambiguation's four-case table: the "our own command already committed" success path,
   the two fencing paths, and the "should be impossible" loud path. `GameHost`'s `nextSeq` rollback
   is *verified* to roll back correctly, but its *correctness argument* depends on this, and this is
-  the unverified half.
+  the unverified half. **Review found one real hole here (F1) purely by reading; the fix for it is
+  itself unexecuted, so treat this as the area most likely to still be wrong.**
+- **F2's event-count verification has never seen a real `executeBatch()` return value.** Whether
+  pgjdbc reports per-row counts or `SUCCESS_NO_INFO` for a batched `INSERT ... ON CONFLICT DO
+  NOTHING` at this batch size is exactly the kind of driver detail that cannot be settled by
+  inspection. Both branches are implemented; which one actually runs is unknown, and the
+  `SUCCESS_NO_INFO` fallback query is unexecuted.
+- **F7's separate migration pool has never been opened.** `Database.open` now builds, uses and
+  closes a second Hikari pool before the serving pool exists; that sequencing is untested.
 - **Transaction atomicity** (`AppendAtomicityTest`) — including whether the `BEFORE INSERT` trigger
   used to inject the failure behaves as expected, and whether its `P0001` SQLState is classified
   non-retryable as intended.

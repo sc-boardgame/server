@@ -166,6 +166,15 @@ class GameHostConcurrencyTest {
             }
             assertEquals(host.currentState(), folded,
                     "folding the journal from the seed must reproduce the live current state exactly");
+
+            // Property 3, for a database-backed journal only: re-check properties 1 and 2 against
+            // the ROWS, not the in-memory mirror. Both assertions above read
+            // `journal.entriesFrom(0)`, a list PostgresJournal maintains itself and which is
+            // structurally identical to InMemoryJournal's — so on its own this parameter would pass
+            // unchanged even if every row landed at the wrong seq, or if no event row were ever
+            // written. Reading the rows back is the only thing that makes running this test against
+            // Postgres worth more than running it twice in memory. No-op for IN_MEMORY.
+            JournalBackends.verifyPersistedTotalOrder(journal);
         } finally {
             host.close();
         }

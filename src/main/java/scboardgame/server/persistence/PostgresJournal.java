@@ -11,11 +11,14 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.pcollections.TreePVector;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import scboardgame.server.auth.CommandActor;
 import scboardgame.server.codec.CommandCodec;
 import scboardgame.server.codec.OutboundJson;
@@ -84,6 +87,8 @@ import scboardgame.server.host.JournalFold;
  */
 public final class PostgresJournal implements Journal {
 
+    private static final Logger LOG = LoggerFactory.getLogger(PostgresJournal.class);
+
     // jsonb values are bound as plain strings with a `?::jsonb` cast rather than via pgjdbc's
     // PGobject. Same result, but it keeps the SQL self-describing and the code free of a
     // driver-specific type — which also keeps `org.postgresql..` out of this class's imports
@@ -111,6 +116,10 @@ public final class PostgresJournal implements Journal {
             LEFT JOIN game_entry e ON e.game_id = g.id AND e.first_seq = ?
             WHERE g.id = ?
             """;
+
+    /** Fallback verification for statement 2 when the driver reports {@code SUCCESS_NO_INFO}. */
+    private static final String COUNT_EVENTS_IN_RANGE =
+            "SELECT count(*) FROM game_event WHERE game_id = ? AND seq BETWEEN ? AND ?";
 
     private static final String SELECT_SEED =
             "SELECT players, ruleset, seed FROM game WHERE id = ?";
@@ -168,8 +177,19 @@ public final class PostgresJournal implements Journal {
      * {@code DurableJournal} does, so the two backends cannot rebuild different states from the same
      * history.
      *
+     * <p><b>The seed and the command log are read in two independent transactions</b>, so they are
+     * not a consistent snapshot of each other. That is safe only because of a precondition on the
+     * caller: {@code load} must be called <em>after</em> {@code GameRegistry.acquire} has returned a
+     * fresh lease, which bumped the epoch and thereby fenced out any previous writer. With no writer
+     * able to append, nothing can change between the two reads. <b>Do not call this without holding
+     * a current lease</b> — and if a future caller ever needs to, the two reads must be folded into
+     * one transaction first. (The seed itself is immutable once written, so the exposure is entirely
+     * on the command log.)
+     *
      * @throws IllegalStateException if {@code gameId} has no {@code game} row, or if the current
-     *         reducer refuses a recorded command (the fold names the offending {@code first_seq})
+     *         reducer refuses a recorded command, or if a recorded command's stored
+     *         {@code event_count} disagrees with what today's reducer emits (the fold names the
+     *         offending {@code first_seq} in each case)
      */
     public static Loaded load(Database db, UUID gameId, Engine engine, int epoch) {
         Seed seed = PersistenceException.wrapping(
@@ -202,8 +222,29 @@ public final class PostgresJournal implements Journal {
      * is that it must be <b>definitive</b> — on return the batch is durable, and on throw it
      * definitively is not.
      *
+     * <h2>The hole this contract had, and how it is closed</h2>
+     * An earlier version violated its own contract in a way worth recording, because the failure was
+     * silent and the reasoning that produced it looked sound. Container A, holding epoch 1, appends
+     * {@code firstSeq = 5}; the transaction <b>commits at the server</b> and the socket then dies
+     * before the acknowledgement, so pgjdbc raises {@code 08006} and {@link SqlErrors} retries.
+     * Meanwhile a manager decides A is dead and starts container B, which acquires epoch 2. On the
+     * retry, statement 1's {@code WHERE EXISTS (epoch = 1)} no longer matches, so it reports 0 rows;
+     * {@link #disambiguate} correctly finds our own command stored and returns success — but the old
+     * code then went on to re-run statement 3, whose {@code WHERE epoch = 1} matched nothing, and
+     * threw {@code JournalFenced}. Seqs 5 and 6 were durable, yet {@code append} threw: the
+     * in-memory entry list silently lost a batch that was in the archive (so SSE backfill would skip
+     * it), {@code GameHost} rolled {@code nextSeq} back over a durable range, and the player who made
+     * the move got a 409 for something permanently recorded.
+     *
+     * <p>The fix is {@link #commitBatch}'s early return on {@link EntryOutcome#ALREADY_COMMITTED}.
+     * The false premise was that statements 2 and 3 needed re-running to repair partial state — but
+     * all three share <em>one transaction</em>, so a durable entry implies durable events and a
+     * durable marker. There is nothing to repair, and attempting it could only invent a failure.
+     * A container that is both durable-and-fenced now learns it on its <em>next</em> append, which
+     * is exactly the design (no heartbeat; the check rides on the next write).
+     *
      * @throws JournalFencedException if another writer owns this game or this process's lease was
-     *         revoked — fatal, and never retried
+     *         revoked, <b>and this batch is not durable</b> — fatal, and never retried
      * @throws IllegalStateException wrapping any other definitive database failure. {@code
      *         GameHost} catches it, rolls its seq counter back, and reports {@code Unavailable}.
      */
@@ -234,22 +275,75 @@ public final class PostgresJournal implements Journal {
         // ONLY after a definitive commit. entriesFrom/size serve SSE backfill from this list, so an
         // entry added before the commit was certain would let a reconnecting client replay an event
         // that never became durable.
+        recordInMemory(firstSeq, command, events);
+    }
+
+    /**
+     * Adds the committed batch to the in-memory list SSE backfill reads, unless {@code firstSeq} is
+     * already recorded.
+     *
+     * <p>The guard exists because {@code append} is genuinely idempotent at the database — calling
+     * it twice with identical arguments is a supported, definitively-successful operation — and it
+     * would be incoherent for the in-memory mirror not to be idempotent too. Without this, a second
+     * identical call leaves two {@code Entry} objects for one durable row, which
+     * {@code GameHost.resumeSeqFrom} and every SSE backfill would then read as two committed
+     * batches. {@code GameHost}'s single writer never issues the same {@code firstSeq} twice, so
+     * this is defence against misuse rather than a live path — but "the database is idempotent and
+     * the cache in front of it is not" is precisely the kind of asymmetry that surfaces much later
+     * as an unexplainable duplicate.
+     *
+     * <p>Checks from the tail: appends arrive in ascending {@code firstSeq} order from one writer,
+     * so the duplicate — if any — is always the last element.
+     */
+    private void recordInMemory(long firstSeq, Command command, List<Event> events) {
+        if (!entries.isEmpty() && entries.get(entries.size() - 1).firstSeq() >= firstSeq) {
+            return;
+        }
         entries.add(new Entry(firstSeq, command, List.copyOf(events)));
+    }
+
+    /**
+     * What statement 1 established about the batch. Distinguishing these two is <b>load-bearing</b>,
+     * not bookkeeping: see {@link #commitBatch}.
+     */
+    private enum EntryOutcome {
+
+        /** This attempt inserted the entry. Its events and progress marker still need writing. */
+        INSERTED_NOW,
+
+        /**
+         * The entry — carrying <em>our</em> command — was already durable before this attempt ran.
+         * Because all three statements commit in <b>one transaction</b>, its events and its {@code
+         * last_seq} are necessarily durable too, so there is nothing left to do.
+         */
+        ALREADY_COMMITTED
     }
 
     /** One attempt at the three-statement transaction. Runs on {@code inTransaction}'s connection. */
     private Void commitBatch(Connection connection, long firstSeq, String encodedCommand,
                              String actor, List<String> encodedEvents) throws SQLException {
         int inserted = insertEntry(connection, firstSeq, encodedCommand, actor, encodedEvents.size());
-        if (inserted == 0) {
-            // Ambiguous by construction — resolve it, never guess. Throws if this is not our row;
-            // returns normally if a previous attempt of ours already committed it, in which case
-            // statements 2 and 3 below still run (both idempotent) so a crash between them on that
-            // earlier attempt cannot leave the events or last_seq permanently behind the entry.
-            disambiguate(connection, firstSeq, encodedCommand);
+        EntryOutcome outcome = inserted == 1
+                ? EntryOutcome.INSERTED_NOW
+                // Ambiguous by construction — resolve it, never guess. Returns ALREADY_COMMITTED if
+                // a previous attempt of ours committed this exact batch; throws otherwise.
+                : disambiguate(connection, firstSeq, encodedCommand);
+
+        if (outcome == EntryOutcome.ALREADY_COMMITTED) {
+            // RETURN IMMEDIATELY — do not run statements 2 and 3. This is the fix for the hole
+            // described at length on `append`: the batch is already durable, so re-running the
+            // progress marker can only ever *manufacture* a failure. Concretely, if our lease was
+            // revoked after the earlier attempt committed, `UPDATE ... WHERE epoch = <ours>` matches
+            // nothing and would throw JournalFenced over a batch that is in the permanent record —
+            // breaking the definitive-append contract that GameHost's seq rollback depends on.
+            //
+            // Skipping them is not merely safe, it is exactly right: statements 1-3 commit in ONE
+            // transaction, so an entry row carrying our command cannot exist without its events and
+            // its last_seq having committed alongside it. There is no partial state to repair.
+            return null;
         }
 
-        insertEvents(connection, firstSeq, encodedEvents);
+        insertEvents(connection, firstSeq, encodedEvents, outcome);
 
         long lastSeq = firstSeq + encodedEvents.size() - 1;
         try (PreparedStatement statement = connection.prepareStatement(UPDATE_LAST_SEQ)) {
@@ -257,10 +351,11 @@ public final class PostgresJournal implements Journal {
             statement.setObject(2, gameId);
             statement.setInt(3, epoch);
             if (statement.executeUpdate() == 0) {
-                // The entry above proved our lease was good; if the marker update now matches no
-                // row, the lease was revoked between the two statements. Throwing rolls the whole
-                // transaction back, so the entry we just inserted does not survive — still
-                // definitive, just definitively-not-committed.
+                // Reachable only on the INSERTED_NOW path (the other returned above), where
+                // statement 1's own WHERE EXISTS *did* confirm our lease moments ago — so a zero
+                // here means the epoch was bumped by another container in between. Throwing rolls
+                // the whole transaction back, taking the entry this attempt just inserted with it:
+                // nothing of ours is durable, so this is still a definitive not-committed.
                 throw new JournalFencedException(
                         "epoch " + epoch + " was revoked while committing seq " + firstSeq
                                 + " of game " + gameId + " — another container has taken over");
@@ -293,7 +388,7 @@ public final class PostgresJournal implements Journal {
      *   <tr><th>Result</th><th>Meaning</th><th>Action</th></tr>
      *   <tr><td>{@code stored_command} equals ours</td>
      *       <td>A previous attempt did commit — the ambiguous-network-failure case retries exist for</td>
-     *       <td><b>Success.</b> Return normally.</td></tr>
+     *       <td><b>Success.</b> Return {@link EntryOutcome#ALREADY_COMMITTED}.</td></tr>
      *   <tr><td>{@code stored_command} is a different command</td>
      *       <td>Another writer owns this seq</td>
      *       <td>{@link JournalFencedException}. Do not retry.</td></tr>
@@ -314,8 +409,21 @@ public final class PostgresJournal implements Journal {
      * <p>A row absent altogether (no {@code game} row at all) also lands in the loud case: the
      * {@code LEFT JOIN} is on the {@code game} side, so an empty result set means the game itself is
      * gone, which is not a scenario any interpretation should paper over.
+     *
+     * <p><b>The entry lookup deliberately does <em>not</em> filter on {@code e.epoch = :epoch.}</b>
+     * It was tempting — it would make the classification look more self-contained — but it is
+     * actively wrong: a batch carrying our command at our seq is durable no matter which epoch
+     * stamped it, and filtering it out would drop us into the "no entry + epoch moved" branch and
+     * throw a fencing error over a batch that is in the permanent record. That is precisely the
+     * class of bug {@link #commitBatch}'s early return exists to prevent. Durability is a property
+     * of the row, not of who wrote it.
+     *
+     * @return {@link EntryOutcome#ALREADY_COMMITTED} — the only non-throwing outcome. It is returned
+     *         rather than being a bare {@code void} so the caller is forced to notice that "statement
+     *         1 wrote nothing" and "the batch is not durable" are different statements.
      */
-    private void disambiguate(Connection connection, long firstSeq, String encodedCommand) throws SQLException {
+    private EntryOutcome disambiguate(Connection connection, long firstSeq, String encodedCommand)
+            throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(DISAMBIGUATE)) {
             statement.setLong(1, firstSeq);
             statement.setObject(2, gameId);
@@ -330,7 +438,16 @@ public final class PostgresJournal implements Journal {
 
                 if (storedCommand != null) {
                     if (jsonEquals(storedCommand, encodedCommand)) {
-                        return; // A previous attempt of ours committed. Definitively a success.
+                        // A previous attempt of ours committed. Definitively a success — and, since
+                        // all three statements share one transaction, completely so.
+                        if (currentEpoch != epoch) {
+                            LOG.warn("seq {} of game {} was already committed by an earlier attempt "
+                                            + "under epoch {}, but the game has since moved to epoch {} — "
+                                            + "this batch IS durable and is reported as committed; the "
+                                            + "fencing failure will surface on the next append",
+                                    firstSeq, gameId, epoch, currentEpoch);
+                        }
+                        return EntryOutcome.ALREADY_COMMITTED;
                     }
                     throw new JournalFencedException(
                             "seq " + firstSeq + " of game " + gameId + " is already owned by a different "
@@ -342,11 +459,19 @@ public final class PostgresJournal implements Journal {
                                     + epoch + ", the game is now at epoch " + currentEpoch
                                     + " — another container has taken over");
                 }
+                // Rare but genuinely reachable, and NOT worth accusing the idempotency scheme over:
+                // PostgreSQL's ON CONFLICT DO NOTHING can report 0 rows when a concurrent
+                // transaction held a speculative insert on this key and then rolled back, leaving
+                // no row for the follow-up SELECT to find. With one writer per game that should
+                // never arise, so it is still worth failing loudly rather than silently retrying —
+                // but the first thing to check is whether a second writer is live, not the code.
                 throw new IllegalStateException(
-                        "unreachable: the entry insert for seq " + firstSeq + " of game " + gameId
-                                + " affected 0 rows, yet no entry exists at that seq and epoch " + epoch
-                                + " is still current. This is a bug in the append idempotency scheme "
-                                + "(persistence/plan.md P2 task 3), not a transient fault.");
+                        "the entry insert for seq " + firstSeq + " of game " + gameId + " affected 0 rows, "
+                                + "yet no entry exists at that seq and epoch " + epoch + " is still current. "
+                                + "Most likely a concurrent writer's speculative insert on this key rolled "
+                                + "back mid-flight — which should be impossible with the one-writer-per-game "
+                                + "invariant, so check for a second live container before suspecting the "
+                                + "append logic (persistence/plan.md P2 task 3).");
             }
         }
     }
@@ -355,15 +480,34 @@ public final class PostgresJournal implements Journal {
      * Statement 2, batched. A cascade can emit a dozen events; a dozen round trips per command is
      * the difference between a ~2 ms and a ~30 ms commit, on the path {@code GameHost.submit} — and
      * therefore the HTTP response — blocks on.
+     *
+     * <p><b>The batch's update counts are checked, not discarded.</b> Statement 1's zero-row outcome
+     * gets a rigorous four-case disambiguation; it would be incoherent to let statement 2 swallow the
+     * same signal. With {@code ON CONFLICT (game_id, seq) DO NOTHING}, an event that fails to land
+     * reports 0 instead of raising — so discarding the counts would let {@code append} return
+     * success, advance {@code last_seq}, and leave an entry claiming {@code event_count = N} backed
+     * by fewer than N rows. Nothing downstream would ever notice: events are derived data, never
+     * folded on load, so the archive would simply be quietly wrong.
+     *
+     * <p>Only ever called on the {@link EntryOutcome#INSERTED_NOW} path (the already-committed path
+     * returns before reaching it), where the entry row did not exist a moment ago. The composite FK
+     * means no event row can reference a non-existent entry, so <b>every insert here must report
+     * exactly 1</b>. A 0 means some other entry already owns that {@code seq} — a real seq collision
+     * — and throwing rolls the whole transaction back, keeping the append definitive.
+     *
+     * <p>Some drivers/batch sizes report {@link Statement#SUCCESS_NO_INFO} instead of a count. That
+     * is not treated as success-by-default: the code falls back to counting the rows that actually
+     * exist in the seq range, inside the same transaction.
      */
-    private void insertEvents(Connection connection, long firstSeq, List<String> encodedEvents)
-            throws SQLException {
+    private void insertEvents(Connection connection, long firstSeq, List<String> encodedEvents,
+                             EntryOutcome outcome) throws SQLException {
         if (encodedEvents.isEmpty()) {
             // The schema's CHECK (event_count > 0) means this is unreachable via a real commit;
             // guarded anyway so an empty batch degenerates to a no-op rather than an empty
             // executeBatch of ambiguous driver behavior.
             return;
         }
+        int[] counts;
         try (PreparedStatement statement = connection.prepareStatement(INSERT_EVENT)) {
             for (int i = 0; i < encodedEvents.size(); i++) {
                 statement.setObject(1, gameId);
@@ -373,7 +517,64 @@ public final class PostgresJournal implements Journal {
                 statement.setString(4, encodedEvents.get(i));
                 statement.addBatch();
             }
-            statement.executeBatch();
+            counts = statement.executeBatch();
+        }
+        verifyEventsLanded(connection, firstSeq, encodedEvents.size(), counts, outcome);
+    }
+
+    /** Turns statement 2's update counts into a definitive answer, or throws. See {@link #insertEvents}. */
+    private void verifyEventsLanded(Connection connection, long firstSeq, int expected,
+                                    int[] counts, EntryOutcome outcome) throws SQLException {
+        if (counts.length != expected) {
+            throw new IllegalStateException(
+                    "the event batch for seq " + firstSeq + " of game " + gameId + " reported "
+                            + counts.length + " results for " + expected + " statements — the JDBC driver "
+                            + "did not execute the batch this code built");
+        }
+        int inserted = 0;
+        boolean driverDidNotSay = false;
+        for (int count : counts) {
+            if (count == Statement.SUCCESS_NO_INFO) {
+                driverDidNotSay = true;
+            } else if (count == Statement.EXECUTE_FAILED) {
+                throw new IllegalStateException(
+                        "an event insert in the batch for seq " + firstSeq + " of game " + gameId
+                                + " reported EXECUTE_FAILED");
+            } else {
+                inserted += count;
+            }
+        }
+
+        if (!driverDidNotSay) {
+            if (inserted != expected) {
+                throw new IllegalStateException(
+                        "only " + inserted + " of " + expected + " events for seq " + firstSeq
+                                + " of game " + gameId + " were inserted (outcome " + outcome + "). "
+                                + "ON CONFLICT DO NOTHING swallowed the rest, which means another entry "
+                                + "already owns one of these seqs — a genuine seq collision, not a "
+                                + "transient fault. Rolling back rather than committing an entry whose "
+                                + "event_count outruns its stored events.");
+            }
+            return;
+        }
+
+        // The driver declined to report per-row counts. Do not assume; ask.
+        long lastSeq = firstSeq + expected - 1;
+        try (PreparedStatement statement = connection.prepareStatement(COUNT_EVENTS_IN_RANGE)) {
+            statement.setObject(1, gameId);
+            statement.setLong(2, firstSeq);
+            statement.setLong(3, lastSeq);
+            try (ResultSet rows = statement.executeQuery()) {
+                rows.next();
+                int present = rows.getInt(1);
+                if (present != expected) {
+                    throw new IllegalStateException(
+                            "after inserting the event batch for seq " + firstSeq + " of game " + gameId
+                                    + ", only " + present + " of " + expected + " events exist in seqs ["
+                                    + firstSeq + ", " + lastSeq + "] — refusing to commit an entry whose "
+                                    + "event_count outruns its stored events");
+                }
+            }
         }
     }
 

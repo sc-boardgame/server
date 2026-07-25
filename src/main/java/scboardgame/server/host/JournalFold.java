@@ -34,6 +34,11 @@ import java.util.List;
  *       change has made an archived journal unfoldable (plan.md §2's whole rationale for storing
  *       events alongside commands); silently skipping the record would rebuild a plausible-looking
  *       state that never actually happened.</li>
+ *   <li><b>A command that still reduces but emits a <em>different number</em> of events than was
+ *       recorded also throws</b> — the quieter half of the same hazard, and the one that does real
+ *       damage if missed, because the fold otherwise succeeds and hands back a state whose seq
+ *       numbering silently disagrees with every stored entry after it. See the check itself for why
+ *       the resulting misdiagnosis is particularly expensive.</li>
  * </ol>
  *
  * <p>{@code DurableJournal} keeps its own {@link GameSnapshot} fold-<em>shortcut</em> locally —
@@ -109,6 +114,29 @@ public final class JournalFold {
                         // the literal string (verified by grep across src/ and docs/).
                         "journal replay failed at firstSeq " + record.firstSeq() + ": "
                                 + record.command() + " was refused by the current reducer (" + result + ")");
+            }
+            // The stored event_count is the authoritative record of what the reducer emitted when
+            // this command was originally committed (V1__initial_persistence.sql says so in as many
+            // words). If today's reducer emits a different number, the journal is NOT foldable —
+            // every subsequent entry's stored firstSeq is now wrong by the difference.
+            //
+            // Detecting it here is what keeps the diagnosis honest. Left unchecked, the fold happily
+            // advances seq by the new count, GameHost.resumeSeqFrom returns a colliding nextSeq, the
+            // next append lands on an existing row via ON CONFLICT, and `disambiguate` finds a
+            // DIFFERENT command at that seq — reporting "another writer owns this game". An operator
+            // would then go hunting a split-brain that does not exist, when the actual cause is that
+            // the engine reshaped its command set (plan.md §2 lists four such changes that have
+            // already happened, with M11-M13 still ahead).
+            if (reduced.events().size() != record.eventCount()) {
+                throw new IllegalStateException(
+                        "journal replay diverged at firstSeq " + record.firstSeq() + ": "
+                                + record.command() + " was recorded as emitting " + record.eventCount()
+                                + " event(s) but the current reducer emitted " + reduced.events().size()
+                                + ". The engine's command set has changed since this journal was written, "
+                                + "so it can no longer be folded — every later entry's stored seq is now "
+                                + "off by " + (reduced.events().size() - record.eventCount())
+                                + ". This is engine drift, NOT a second writer; the stored game_event "
+                                + "rows remain the readable record of what actually happened.");
             }
             entries.add(new Journal.Entry(record.firstSeq(), record.command(), reduced.events()));
             folded = reduced.state();

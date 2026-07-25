@@ -36,7 +36,16 @@ public record PersistenceConfig(
     private static final String GAME_ID = "SCBG_GAME_ID";
     private static final String DB_MIGRATE = "SCBG_DB_MIGRATE";
 
-    /** The {@code statement_timeout} applied to every pooled connection (Database task 6). */
+    /**
+     * The default {@code statement_timeout}, in ms, applied to every pooled connection. Read by
+     * {@link Database#open} from {@link #statementTimeoutMs()} — it is genuinely in effect, not
+     * decorative. (It briefly was decorative: {@code Database} hardcoded its own constant while this
+     * component printed in {@code toString()} as though it were being honored, so a reader tuning it
+     * would have seen the log line change and the behavior not. The value is now threaded through.)
+     *
+     * <p>Not currently settable from the environment — there is no {@code SCBG_*} variable for it —
+     * because nothing has needed to vary it yet. Tests construct the record directly.
+     */
     private static final int DEFAULT_STATEMENT_TIMEOUT_MS = 5000;
 
     /**

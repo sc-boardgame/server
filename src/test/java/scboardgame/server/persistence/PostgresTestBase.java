@@ -50,7 +50,8 @@ import org.testcontainers.utility.DockerImageName;
  */
 public abstract class PostgresTestBase {
 
-    private static final DockerImageName POSTGRES_IMAGE = DockerImageName.parse("postgres:16-alpine");
+    // Matches docker-compose.yml (postgres:17-alpine); Flyway 10.20.1 supports PostgreSQL 17+.
+    private static final DockerImageName POSTGRES_IMAGE = DockerImageName.parse("postgres:17-alpine");
 
     private static volatile PostgreSQLContainer<?> container;
     private static volatile Database sharedDatabase;

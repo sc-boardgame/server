@@ -69,6 +69,12 @@ class PostgresJournalIdempotencyTest extends PostgresTestBase {
         assertEquals(batch.firstSeq() + batch.events().size() - 1, SqlProbe.queryLong(
                         "SELECT last_seq FROM game WHERE id = ?", fixture.gameId()),
                 "last_seq must be the batch's last seq, not double-advanced");
+        assertEquals(1, fixture.journal().size(),
+                "the IN-MEMORY entry list must be idempotent too. It is what entriesFrom(0) serves "
+                        + "to SSE backfill and what GameHost.resumeSeqFrom reads, so two Entry objects "
+                        + "for one durable row would be read as two committed batches — a duplicate "
+                        + "surfacing far from its cause.");
+        assertEquals(1, fixture.journal().entriesFrom(0).size());
     }
 
     /** The stored events must be exactly what was handed in, seq for seq. */
@@ -107,14 +113,93 @@ class PostgresJournalIdempotencyTest extends PostgresTestBase {
         JournalFencedException fenced = assertThrows(JournalFencedException.class, () ->
                         fixture.journal().append(first.firstSeq(), other.command(), other.events()),
                 "a different command at an already-owned seq means another writer owns this game");
-        assertTrue(fenced.getMessage().contains(String.valueOf(first.firstSeq())),
-                "the failure must name the contested seq, got: " + fenced.getMessage());
+        // Deliberately NOT contains(String.valueOf(firstSeq)): the message embeds a UUID, so
+        // asserting on a bare "1" would match a hex digit somewhere in the id and could never fail.
+        assertTrue(fenced.getMessage().contains("seq " + first.firstSeq() + " of game"),
+                "the failure must name the contested seq in a form that cannot accidentally match "
+                        + "a digit of the game UUID, got: " + fenced.getMessage());
+        assertTrue(fenced.getMessage().contains("another writer is live"),
+                "and must say why it is fatal rather than retryable, got: " + fenced.getMessage());
 
         assertEquals(1, SqlProbe.queryInt(
                         "SELECT count(*) FROM game_entry WHERE game_id = ?", fixture.gameId()),
                 "the rejected append must have written nothing");
         assertEquals(first.events().size(), SqlProbe.queryInt(
                 "SELECT count(*) FROM game_event WHERE game_id = ?", fixture.gameId()));
+        assertEquals(1, fixture.journal().size(),
+                "and must not have recorded the rejected batch in memory either");
+    }
+
+    /**
+     * <b>The regression test for the F1 defect: {@code append} must not throw over a batch that is
+     * durable.</b>
+     *
+     * <p>Reproduces the exact interleaving. Container A commits {@code firstSeq} under epoch 1 and
+     * the acknowledgement is lost; a replacement container acquires epoch 2; A retries the identical
+     * append. Statement 1's {@code WHERE EXISTS (epoch = 1)} now matches nothing, so it reports 0
+     * rows and disambiguation runs — and finds A's own command already stored.
+     *
+     * <p>The batch <b>is in the permanent record</b>, so this must return normally. The earlier
+     * implementation went on to re-run the {@code last_seq} update, whose {@code WHERE epoch = 1}
+     * matched nothing, and threw {@code JournalFenced} — which meant the in-memory list silently lost
+     * a batch that was in the archive, {@code GameHost} rolled {@code nextSeq} back over a durable
+     * seq range, and the player got a 409 for a committed move.
+     */
+    @Test
+    void aRetryOfAnAlreadyCommittedBatchSucceedsEvenAfterTheLeaseWasRevoked() {
+        Fixture fixture = fixture();
+        Batch batch = fixture.firstBatch();
+
+        // Attempt 1 commits fully (standing in for "committed, then the socket died").
+        fixture.journal().append(batch.firstSeq(), batch.command(), batch.events());
+        long lastSeqAfterCommit = SqlProbe.queryLong(
+                "SELECT last_seq FROM game WHERE id = ?", fixture.gameId());
+
+        // A replacement container takes the lease. Our journal still holds the old epoch.
+        GameRegistry.Lease replacement = new GameRegistry(sharedDatabase())
+                .acquire(fixture.gameId()).orElseThrow();
+        assertTrue(replacement.epoch() > fixture.journal().epoch(),
+                "the replacement must genuinely have fenced our journal out");
+
+        // The retry. This is the assertion the defect broke.
+        assertDoesNotThrow(() -> fixture.journal().append(batch.firstSeq(), batch.command(), batch.events()),
+                "a batch that is DURABLE must be reported as committed, even though this container "
+                        + "has since been fenced. Throwing here breaks the definitive-append contract "
+                        + "GameHost's seq rollback depends on: it would roll back over a seq range "
+                        + "that is in the permanent record.");
+
+        assertEquals(1, SqlProbe.queryInt(
+                        "SELECT count(*) FROM game_entry WHERE game_id = ?", fixture.gameId()),
+                "and must not have written anything further");
+        assertEquals(lastSeqAfterCommit, SqlProbe.queryLong(
+                        "SELECT last_seq FROM game WHERE id = ?", fixture.gameId()),
+                "last_seq must be untouched — the already-committed path skips statement 3 entirely");
+        assertEquals(1, fixture.journal().size(),
+                "the in-memory list must hold the batch exactly once");
+    }
+
+    /**
+     * The other half of that behavior: being durable-and-fenced is not a licence to keep writing.
+     * The fencing must surface on the <em>next</em> append — the "discovered on its next write, no
+     * heartbeat needed" design.
+     */
+    @Test
+    void theFencingStillSurfacesOnTheNextAppendAfterAnAlreadyCommittedRetry() {
+        Fixture fixture = fixture();
+        Batch first = fixture.firstBatch();
+        fixture.journal().append(first.firstSeq(), first.command(), first.events());
+        new GameRegistry(sharedDatabase()).acquire(fixture.gameId()).orElseThrow();
+
+        // The retry of the durable batch succeeds (previous test), ...
+        fixture.journal().append(first.firstSeq(), first.command(), first.events());
+
+        // ... but the next, genuinely new batch must not.
+        Batch second = fixture.secondBatchAfter(first);
+        assertThrows(JournalFencedException.class,
+                () -> fixture.journal().append(second.firstSeq(), second.command(), second.events()),
+                "a fenced container must be stopped at its next real write");
+        assertEquals(1, SqlProbe.queryInt(
+                "SELECT count(*) FROM game_entry WHERE game_id = ?", fixture.gameId()));
     }
 
     // -- fixture --

@@ -220,8 +220,16 @@ public final class GameHost implements AutoCloseable {
      * <b>definitive</b>. If an append could return "maybe committed", rolling back over its seq range
      * would hand the same seq to the next command while the first is durable — a forked total order,
      * exactly what {@code GameHostConcurrencyTest} and SSE resume both depend on never happening.
-     * {@code persistence.PostgresJournal.append}'s disambiguation query exists to uphold that end of
-     * the bargain; weakening either side breaks the other.
+     *
+     * <p><b>That obligation sits squarely on the {@code Journal} implementation, and it is not free
+     * to satisfy.</b> {@code persistence.PostgresJournal} carries a disambiguation query and an
+     * early-return path specifically to uphold it — an earlier version of that class had a hole where
+     * a batch that had genuinely committed could still make {@code append} throw (a lease revoked
+     * between the commit and its lost acknowledgement), which would have made this rollback run over
+     * a durable range and falsify the paragraph above. It was found in review and closed; see that
+     * class's {@code append} javadoc for the full interleaving. The point for a future reader here:
+     * this rollback is only as sound as the weakest {@code Journal.append} in the codebase, so if you
+     * are writing a new backend, that contract is the thing to get right.
      */
     private SubmitResult applyOnWriter(PlayerId actor, Command command) {
         GameState state = current.get().state();
