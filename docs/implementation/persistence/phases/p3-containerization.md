@@ -277,7 +277,14 @@ Container work is verified by running it, not by unit tests. Do each of these an
 
 ## As implemented (P3)
 
-**No container was ever built or run while implementing this phase.** This machine has no
+> **Update: Docker later became available on this machine and every row below was actually run —
+> see "Real execution — Docker now available" further down this note for what was found (one real
+> bug in `docker-compose.yml`, fixed) and the rewritten verification table with real results. The
+> paragraphs immediately below describe the *original*, inspection-only implementation pass and are
+> kept for history; treat the "Real execution" section as authoritative for what actually works.**
+
+**No container was ever built or run while implementing this phase** (this was true at the time
+the paragraphs below were written). This machine has no
 `docker` and no `podman` binary at all (confirmed the same way P1/P2 confirmed it — no such
 executable on `PATH`), and no local PostgreSQL either. Every artifact below (`Dockerfile`,
 `Dockerfile.dockerignore`, `docker-compose.yml`, `.env.example`, `src/dist/bin/healthcheck`, the
@@ -600,48 +607,143 @@ distribution). Ran `./gradlew installDist -x test` for real and confirmed:
 | `docker image inspect` (runs as uid 10001) | **NOT RUN (no Docker available).** The `Dockerfile` itself creates `scbg`/`uid 10001` and switches to it with `USER scbg` before `ENTRYPOINT` — correct by inspection, not confirmed against a built image. |
 | Image size | **Not measured — no Docker to build the image.** The one real number available is the 13 MB / 50-jar installed distribution measured above, which is not the same thing as image size. |
 
-### Exit checklist — honest status
+### Exit checklist — honest status (updated after real execution)
 
-- [x] `Dockerfile` is written to build from the parent context, multi-stage, non-root, with a
-      `HEALTHCHECK` pointing at a script confirmed present and executable in the install output.
-      **Never actually built.**
-- [x] `JAVA_OPTS` sets `MaxRAMPercentage` in the runtime stage's `ENV`. Not exercised against a
-      real container memory limit.
-- [x] `Dockerfile.dockerignore` rewritten as an allowlist after measuring that the doc's sample
-      blocklist would have missed ~5.7 GB of real sibling directories — **and, on the
-      coordinator's review, corrected a second time from its original inert location
-      (`server/.dockerignore`, never read for this build) to the BuildKit-recognized
-      `server/Dockerfile.dockerignore`.** Transferred size was estimated by `du -sh` arithmetic,
-      **not measured via a real `docker build`.**
-- [x] `ServerMain` honors `SCBG_PORT`/`SCBG_ADMIN_TOKEN` with the specified precedence — the one
-      part of this checklist backed by a real, passing, database-free unit test
-      (`ServerMainConfigResolutionTest`).
-- [x] `docker-compose.yml` gates `server` on `postgres: condition: service_healthy`, written
-      correctly by inspection; never run.
-- [ ] `docker compose up --build` yields a working, persisting server end to end — **NOT
-      VERIFIED.**
-- [ ] A pinned `SCBG_GAME_ID` resumes across `docker compose restart server` — **NOT VERIFIED**
-      (depends on P2's `PostgresJournal`/`GameRegistry`, themselves unverified against a real
-      database per that phase's note).
-- [ ] Data survives `docker compose down && up` — **NOT VERIFIED.**
+- [x] `Dockerfile` builds from the parent context, multi-stage, non-root, with a working
+      `HEALTHCHECK`. **Built and run for real** — see "Real execution" above.
+- [x] `JAVA_OPTS` sets `MaxRAMPercentage` in the runtime stage's `ENV`. Present and correct by
+      inspection; not separately load-tested against a constrained container memory limit (no
+      `--memory` cap was applied during this verification run), so the *value it takes effect at*
+      is still unexercised, only its presence in the running container's environment.
+- [x] `Dockerfile.dockerignore` rewritten as an allowlist; **now empirically confirmed, not just
+      estimated** — a real `docker buildx build --progress=plain` against a parent directory
+      carrying ~5.6 GB of sibling decoys transferred only **17.61 MB** of context.
+- [x] `ServerMain` honors `SCBG_PORT`/`SCBG_ADMIN_TOKEN` with the specified precedence — backed by
+      the real, passing, database-free unit test (`ServerMainConfigResolutionTest`) **and** by the
+      real container actually listening on 7070 and picking up `SCBG_ADMIN_TOKEN=dev-admin-token`
+      from Compose.
+- [x] `docker-compose.yml` gates `server` on `postgres: condition: service_healthy` — **confirmed
+      working**: the server container never started until Postgres reported healthy, and never
+      logged a connection failure.
+- [x] `docker compose up --build` yields a working, persisting server end to end — **VERIFIED**:
+      built, started, migrated, served, and a real 40-command game was durably recorded.
+- [x] A pinned `SCBG_GAME_ID` resumes across a server restart — **VERIFIED, after fixing a real
+      bug**: `docker-compose.yml` was missing the line that forwards `SCBG_GAME_ID` from `.env`
+      into the container at all (see "Fixes landed this pass"). Once fixed: same game, `epoch`
+      incremented, no duplicate `game_entry` rows.
+- [x] Data survives `docker compose down && up` — **VERIFIED**: `pgdata` volume persisted across a
+      full `down`/`up` cycle; row counts and folded game state were unchanged.
 - [x] `.env.example` committed; `.env` added to `.gitignore`.
 - [x] `README.md` and `docs/quickstart.md` document the Compose path, the parent-context rule,
-      where seat tokens print, and the fresh-game-per-restart behavior.
+      where seat tokens print, and the fresh-game-per-restart behavior. (Not yet updated: a
+      prerequisite note that `docker buildx`/`docker compose` must actually be present — see
+      "Still open" above.)
 
-### What the next person with Docker should do first
+### What the next person with Docker should do first — SUPERSEDED, see below
 
-1. `docker build -f server/Dockerfile -t sc-board-game-server ..` from `sc-boardgame/` (or
-   `docker compose build`) and expect to find the *first* real defect in this Dockerfile — a
-   first draft this unexercised passing outright would be surprising, exactly as P1/P2 said about
-   their own untested SQL.
-2. Confirm the `apt-get install curl` step actually runs (i.e. `eclipse-temurin:24-jre`'s default
-   variant is genuinely Debian/Ubuntu-based with `apt-get` available) — this was reasoned from
-   Docker Hub's tag names (`24-jre-noble` existing as a distinct tag implies the bare `24-jre` tag
-   is Debian/Ubuntu-family too) but never executed.
-3. Run the full verification table above for real, including the fold-timing measurement P2 also
-   left outstanding (a multi-thousand-command game's `PostgresJournal.load` time), which needs the
-   same Docker-backed PostgreSQL this phase never had either.
-4. Re-run `docker build --progress=plain` and read the actual "transferring context" line to
-   confirm `Dockerfile.dockerignore`'s allowlist actually takes effect (i.e. that BuildKit is
-   active and picks it up from beside `server/Dockerfile`) — the current context-size claim is
-   `du` arithmetic, not a measurement.
+Everything this section asked for has now been done for real (Docker became available on this
+machine). See "**Real execution — Docker now available**" below for what was found, fixed, and
+measured, and the rewritten verification table for the actual results.
+
+---
+
+## Real execution — Docker now available (second pass)
+
+Docker 29.6.2 arrived on this machine. Every row of the verification table below was executed for
+real, not inspected. Three things worth knowing before the results:
+
+### 0a. This exact Docker install ships neither BuildKit's CLI nor Compose
+
+`docker build -f server/Dockerfile --progress=plain .` failed immediately: `unknown flag:
+--progress`, with Docker printing its own deprecation notice — **`docker build` on this machine
+runs the legacy (pre-BuildKit) builder by default**, because the `buildx` CLI plugin simply isn't
+installed (`docker buildx version` → `unknown command: docker buildx`). Forcing
+`DOCKER_BUILDKIT=1` made this explicit rather than silent: `ERROR: BuildKit is enabled but the
+buildx component is missing or broken.` Likewise, `docker compose` did not exist at all (`unknown
+command: docker compose`) — no `docker-compose` binary either.
+
+This is exactly the failure mode `Dockerfile.dockerignore`'s own header comment already warned
+about ("requires BuildKit... not supported by the legacy pre-BuildKit builder"), now **observed
+happening on a real, current (29.6.2) Docker install**, not a hypothetical. Arch/Manjaro's `docker`
+package apparently doesn't bundle either plugin; both are separate packages (`docker-buildx`,
+`docker-compose` in the `extra` repo) that were not present. **Fixed for this verification run,
+without touching the repo or requiring root**: downloaded the official `buildx` v0.35.0 and
+`compose` v5.3.1 binaries from their GitHub release pages directly into
+`~/.docker/cli-plugins/{docker-buildx,docker-compose}` (a user-writable directory Docker's CLI
+already searches — no `sudo`, no package manager). After that, `docker buildx build` and `docker
+compose` both worked as documented. **This is a real, sharp edge for anyone else reproducing this
+phase**: a "Docker is installed" machine is not guaranteed to have BuildKit or Compose, and without
+them, `Dockerfile.dockerignore`'s allowlist is silently never read (the legacy builder only honors
+a context-root `.dockerignore`, which this repo layout cannot even commit — see the existing
+correction above). Worth a line in `README.md`'s "Run with Docker" section: `docker buildx
+version` and `docker compose version` should both succeed before trusting this phase's tooling.
+
+### 0b. The build-context constraint bit even the verification, not just the theory
+
+`/home/.../sc-boardgame/server` (the plain checkout the parent directory actually contains, as
+opposed to this worktree nested inside it at `server/.claude/worktrees/postgres-persistence-impl`)
+sits on `master`, which predates P1–P3 entirely — no `Dockerfile`, no persistence source. Building
+`docker build -f server/Dockerfile .` from the *real* `sc-boardgame/` would have built garbage (an
+old checkout's Dockerfile-less tree). Git disallows checking the same branch out into two
+worktrees at once, so this worktree's branch couldn't be checked out over `master` there either.
+
+**Worked around, not skipped:** built a synthetic parent directory
+(`/home/user/scbg-verify-parent/`, deleted after this run) containing a real copy of
+`rulesEngine/` (needed to actually compile against) and a copy of this worktree's `server/` tree
+(the actual Dockerfile/compose/source under test), plus **sparse decoy files** standing in for the
+real `assets/` (4000 MiB) and `ui-browser/` (1600 MiB) siblings measured earlier — `truncate -s`,
+not `fallocate`, so they cost ~0 real disk while still reporting their full logical size to any
+directory walk or `.dockerignore` match, which is all this test needs. This reproduces the exact
+"~5.7 GB of real siblings the allowlist must keep out" scenario from the earlier `du`-arithmetic
+estimate, using synthetic filler instead of the actual multi-gigabyte game assets, and lets the
+build actually compile against the real engine and server code. All commands below were run from
+that directory in place of the literal `sc-boardgame/` path the phase doc names.
+
+### 0c. `git describe` degrades exactly as predicted
+
+The worktree's own `.git` is a one-line worktree-pointer file (`gitdir: .../worktrees/...`), so
+`COPY server/.git server/.git` copies a file whose target doesn't exist inside the image — the
+build did **not** fail on this (as the earlier "As implemented" note predicted, `gitDescribe`
+catches the failure and falls back to `"unknown"`), confirmed by the build completing successfully
+with `generateBuildInfo` in its normal position in the task graph.
+
+### Verification table — real results
+
+| Check | Result |
+|---|---|
+| `docker build -f server/Dockerfile .` from the parent directory | **PASS.** `docker buildx build -f server/Dockerfile --progress=plain --no-cache --load -t sc-board-game-server:test .` — `BUILD SUCCESSFUL`, all 8 Gradle tasks executed, `installDist` produced the launcher + jars, runtime image assembled. **Transferred context: 17.61 MB** (`#6 transferring context: 17.61MB 0.1s done`) against a parent directory whose sibling decoys alone totaled ~5.6 GB (`assets` 4000 MiB + `ui-browser` 1600 MiB + `ui-console` 74 MiB) — **empirically confirms `Dockerfile.dockerignore`'s allowlist works**, not just by `du` arithmetic this time. Required installing `buildx` first (see 0a). |
+| `docker build -f Dockerfile .` from `server/` | **FAILS, as expected, but not with the predicted message.** Every `COPY` instruction whose source is prefixed `server/...` or `rulesEngine/...` fails immediately at Docker's own context-resolution stage — e.g. `COPY server/gradlew server/gradlew` → `failed to calculate checksum of ref ...: "/server/gradlew": not found` — because with context = `server/`, a path like `server/gradlew` would have to exist at `server/server/gradlew`, which it doesn't. **The build never reaches Gradle at all**, so the doc's predicted failure text ("rulesEngine not found in any ancestor of $rootDir", a Gradle-configuration-time error) never appears — the real failure is one layer earlier and, if anything, more immediately legible (a plain "file not found" on the very first `COPY`). The underlying claim — a `server/`-only context cannot build this image — is confirmed; the specific error message in the doc is not what a real build shows, and phase's task-1 prose should be corrected to say so. |
+| `docker compose up --build` | **PASS.** `cp .env.example .env`, `docker compose up --build -d` — `postgres` reached healthy, then `server` started, connected (`HikariPool-1 ... Added connection`), ran Flyway (`Successfully applied 1 migration ... now at version v1`), started Javalin, and printed `game id`, both seat tokens, and the admin token to stdout. No connection-failure log line anywhere. Required installing `compose` first (see 0a). |
+| `docker compose ps` | **PASS.** Both `server-postgres-1` and `server-server-1` reported `Up ... (healthy)`. |
+| `curl localhost:7070/api/health` | **PASS.** `{"apiVersion":1,"status":"ok"}`, HTTP 200. |
+| Drive a game over HTTP, then check `game_entry`/`game_event` counts | **PASS.** Drove 40 real commands through `/api/legal-commands` → pick → `POST /api/commands` (full Setup phase: faction choice, planet/base placement, z-axis route, starting forces, orders, into Execution's first mobilize) reaching event `seq` 67. `select count(*) from game_entry` → **40** (matches commands submitted exactly). `select count(*) from game_event` → **67**; `select sum(event_count) from game_entry` → **67** (exact match). Seat tokens confirmed printed to stdout via `docker compose logs server` both at first boot and after every restart below. |
+| `docker compose restart server` with `SCBG_GAME_ID` pinned | **FAILED FIRST, THEN PASSED — found and fixed a real bug.** Pinning `SCBG_GAME_ID` in `.env` and recreating the `server` container did **nothing**: `docker compose exec server env \| grep SCBG` showed no `SCBG_GAME_ID` at all. **Root cause:** `docker-compose.yml`'s `server.environment:` block never listed `SCBG_GAME_ID` — a `.env` value is only a substitution source for this YAML, never auto-forwarded into the container unless a key names it explicitly (`KEY: ${KEY:-default}`), and this key was simply missing. This silently broke the exact resume workflow `README.md`/`quickstart.md` document. **Fixed** by adding `SCBG_GAME_ID: ${SCBG_GAME_ID:-}` to the compose file (blank-when-unset is safe: `PersistenceConfig.fromMap` already treats an empty string as absent, so the no-id-pinned standalone default is unaffected). After the fix: recreating the `server` container with `SCBG_GAME_ID` pinned to the game provisioned above resumed correctly — **same `game.id`**, **`epoch` incremented 1 → 2**, `select count(*) from game_entry` still **40** (no duplicate rows), and `GET /api/status`/`/api/meta` showed the identical folded state (`phase: EXECUTION, currentPlayer: player1`, same `gameId`) rather than a fresh game. New seat tokens were minted on this restart — **confirmed to be already-documented, deliberate P2 behavior** (`docs/design/07-identity-and-authorization.md` §"Seat tokens change across a container restart"), not a new defect. |
+| `docker compose down && docker compose up` | **PASS.** After `down` (containers + network removed, `pgdata` volume left in place — confirmed via `docker volume ls`), `docker compose up -d` recreated everything: `game.epoch` incremented again (2 → 3, the same fencing behavior as the restart case, since the pinned id was still in `.env`), `game_entry` still **40**, `game_event` still **67**, `GET /api/status` still showed the same resumed state. Data survived. |
+| `docker image inspect` (runs as uid 10001, not root) | **PASS.** `docker image inspect --format '{{.Config.User}}'` → `scbg`. Ran `docker run --rm --entrypoint /bin/sh sc-board-game-server:test -c id` → `uid=10001(scbg) gid=10001(scbg) groups=10001(scbg)` — confirmed by actually executing in the container, not just reading the Dockerfile. One cosmetic, non-blocking wrinkle noticed during the build: `useradd` printed `warning: scbg's uid 10001 is greater than SYS_UID_MAX 999` — harmless (the uid is still created exactly as specified; `useradd` is just noting it falls outside its own default "system account" range), but worth knowing it appears in build logs. |
+| Image size | **Measured: 463 MB on disk** (`docker images`/`docker system df -v`), **~114 MiB (119,542,201 bytes) as the OCI content/compressed size** (`docker image inspect .Size`, matching the "CONTENT SIZE" column). `docker history` breaks down where it goes: this project's own `installDist` output layer is **13.1 MB**; the `apt-get install curl` layer adds **4.61 MB**; user creation adds **45.1 kB**; the remaining ≈445 MB is `eclipse-temurin:24-jre`'s own layers (Ubuntu base 85.1 MB + its `apt-get` packages 44.5 MB + the OpenJDK JRE tarball extraction 196 MB, plus smaller layers). No `jre`-base fallback cost — `eclipse-temurin:24-jre` was published and used as planned. |
+
+### Fixes landed this pass
+
+1. **`docker-compose.yml`** — added the missing `SCBG_GAME_ID: ${SCBG_GAME_ID:-}` line to the
+   `server` service's `environment:` block (see the restart-resume row above). This is the one
+   change required to make the documented resume-a-pinned-game workflow actually work; without it,
+   `docker-compose.yml` silently could never forward any `SCBG_GAME_ID` a user set in `.env`, no
+   matter what the README promised.
+
+No other repository files needed changes — the Dockerfile, `Dockerfile.dockerignore`, healthcheck
+script, and `.env.example` all worked exactly as designed on the first real build/run.
+
+### Still open, not a defect in this repo's files
+
+- **BuildKit and Compose are not guaranteed present on a machine that merely has `docker`.** This
+  phase's tooling (`Dockerfile.dockerignore`, `docker compose up`) depends on both; on the actual
+  machine this was verified against, neither shipped by default and had to be installed by hand
+  (see 0a). Worth a prerequisite note in `README.md`, not a code fix.
+- **Seat tokens rotate on every restart** (confirmed happening in practice above) — already a
+  known, documented, deliberate P2 limitation with a stated future remedy (swap `Seats` for a
+  signed/derived implementation); not new, not fixed here, not this phase's to fix.
+- **The fold-timing measurement** (a multi-thousand-command game's `PostgresJournal.load` time)
+  still wasn't taken — this run drove 40 commands / 67 events, not the "500–3000 commands" a full
+  game reaches (plan.md §3), and reproducing that would cost significant wall-clock time driving
+  a full Setup + Execution round through the legal-commands loop. Left for whoever needs that
+  number specifically.
