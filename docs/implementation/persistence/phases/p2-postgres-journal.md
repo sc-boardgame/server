@@ -1,0 +1,382 @@
+# P2 — `PostgresJournal`
+
+> Phase 2 of the [persistence plan](../plan.md). Depends on P1.
+> The load-bearing phase: this is where games actually get saved.
+
+## Goal
+
+Back the existing `Journal` interface with PostgreSQL — commands and their events written
+transactionally on every commit — and harden `GameHost`'s writer for a commit path that can now
+genuinely fail. When P2 is done, a container can be killed mid-game and a replacement pointed at
+the same `game_id` rebuilds an identical `GameState` and resumes the `seq` counter correctly,
+proven against a real database.
+
+## Depends on / unblocks
+
+- **Depends on:** P1 (`Database`, `PersistenceConfig`, `SqlErrors`, the schema, `BuildInfo`).
+- **Unblocks:** P3 (the container needs something to persist to).
+
+## Engine surface touched
+
+`GameState.newGame(players, ruleset, seed)` and `Engine.reduce` for the fold — the same two calls
+`DurableJournal.fullFold` already makes. `Event.getPermittedSubclasses()` for the extended contract
+test. `GameStatus.of(GameState)` for completion detection. No new engine calls.
+
+---
+
+## Tasks
+
+### 1. Extend the drift alarm to raw `Event` — do this first
+
+`CodecContractTest` reflects `Command`, `RedactedEvent` and `Rejection` and asserts `OutboundJson`
+can serialize every permitted subtype. It does **not** cover `Event` (verified against the test
+source). P2 makes `OutboundJson` serialize raw `Event`s on the hot path, so a variant carrying an id
+shape `IdCodec` does not know would become a mid-game write failure rather than a build failure.
+
+Add to `CodecContractTest`, reusing the existing recursive shape check:
+
+```java
+@Test
+void outboundJsonCanSerializeEveryRawEventVariant() {
+    // Same reflection + recursive component walk the RedactedEvent case already does,
+    // over Event.getPermittedSubclasses(). A gap fails the build naming the variant.
+}
+```
+
+Ship this before task 3. If the alarm finds a variant `OutboundJson` cannot handle, that is a codec
+fix that must land before any event is written.
+
+> Expected outcome: it passes immediately — the outbound serializer is generic over record
+> components and `RedactedEvent` already exercises the same machinery. If it does not, the finding
+> belongs in the "As implemented" note.
+
+### 2. `host/JournalFold.java` — extract the fold once
+
+`DurableJournal.fullFold` and `tryShortcut` contain the canonical replay loop, and
+`PostgresJournal` needs exactly the same logic. Extract it — two divergent fold implementations is
+the most dangerous outcome of this phase.
+
+```java
+public final class JournalFold {
+
+    public record Record(long firstSeq, int eventCount, Command command) {}
+
+    public record Result(GameState state, List<Journal.Entry> entries, long nextSeq) {}
+
+    /** Folds from newGame(seed) through every record, in order, via engine.reduce. */
+    public static Result fromScratch(Journal.Seed seed, List<Record> records, Engine engine);
+}
+```
+
+Placed in `host/`, not `persistence/`: `persistence` already depends on `host` for `Journal`, and
+putting the shared fold in `persistence` would invert that into a cycle.
+
+Preserve verbatim the properties `DurableJournal` documents and its tests assert:
+- Replay calls `engine.reduce` **directly, never `GameHost.submit`** — this is what prevents
+  double-append (S6 Hazard A).
+- A refused command during replay throws with the offending `firstSeq` and the command named.
+
+`DurableJournal` keeps its snapshot shortcut (`tryShortcut`) locally; only the from-scratch fold is
+shared. Then rewrite `DurableJournal` to delegate, and **`DurableJournalTest` must pass unedited** —
+that is the proof the extraction was behavior-preserving. If a test needs editing, the extraction is
+wrong.
+
+### 3. `persistence/PostgresJournal.java` — the core
+
+```java
+public final class PostgresJournal implements Journal {
+
+    public record Loaded(GameState current, PostgresJournal journal, long nextSeq) {}
+
+    /** Fresh game: writes the `game` row and returns an empty journal. */
+    public static PostgresJournal create(Database db, UUID gameId, Journal.Seed seed,
+                                         int catalogSchemaVersion, int epoch);
+
+    /** Resume: reads the seed from `game`, folds every `game_entry` row, returns the rebuilt state. */
+    public static Loaded load(Database db, UUID gameId, Engine engine, int epoch);
+
+    @Override public Seed seed();
+    @Override public void append(long firstSeq, Command command, List<Event> events);
+    @Override public List<Entry> entriesFrom(long seq);
+    @Override public int size();
+}
+```
+
+Deliberately mirrors `DurableJournal`'s shape — `create`/`load`/`Loaded(state, journal, nextSeq)` —
+so `ServerMain` wires it the same way.
+
+**`append` — the method that must be exactly right.** One transaction via `Database.inTransaction`:
+
+```sql
+-- 1. the entry: idempotent (hurdle 2) and epoch-fenced (hurdle 3) in one statement
+INSERT INTO game_entry (game_id, first_seq, event_count, actor, command, epoch)
+SELECT :game_id, :first_seq, :event_count, :actor, :command::jsonb, :epoch
+WHERE EXISTS (SELECT 1 FROM game WHERE id = :game_id AND epoch = :epoch)
+ON CONFLICT (game_id, first_seq) DO NOTHING;
+
+-- 2. the events, batched
+INSERT INTO game_event (game_id, seq, entry_first_seq, event) VALUES (…), (…), …
+ON CONFLICT (game_id, seq) DO NOTHING;
+
+-- 3. progress marker
+UPDATE game SET last_seq = :last_seq WHERE id = :game_id AND epoch = :epoch;
+```
+
+Interpreting statement 1's update count — **never guess**:
+
+- **1 row** — committed. Proceed to statements 2 and 3.
+- **0 rows** — ambiguous by construction. Disambiguate with one follow-up query:
+
+```sql
+SELECT e.command, g.epoch AS current_epoch
+FROM game g LEFT JOIN game_entry e ON e.game_id = g.id AND e.first_seq = :first_seq
+WHERE g.id = :game_id;
+```
+
+| Result | Meaning | Action |
+|---|---|---|
+| `command` equals our own encoded command | A previous attempt did commit (ambiguous network failure) | **Success.** Return normally. |
+| `command` is a *different* command | Another writer owns this seq | Throw `JournalFencedException`. Do not retry. |
+| `command` is null and `current_epoch != :epoch` | Our lease was revoked | Throw `JournalFencedException`. |
+| `command` is null and `current_epoch = :epoch` | Should be impossible | Throw `IllegalStateException` — fail loudly. |
+
+Further requirements:
+
+- **Encode on the writer thread**: `CommandCodec.encode(command)`,
+  `OutboundJson.encode(event)` per event, `CommandActor.actorOf(command).leader()` for `actor`.
+  (`CommandActor` already exists in `auth/` and reflects the `player` record component — **the
+  `Journal` interface does not need to change to carry the actor.**) Encoding here keeps the
+  committed bytes identical to what the retry path compares against.
+- **`seq = firstSeq + i`**, matching exactly what `GameHost.fanOut` assigns. Do not re-derive it
+  independently; an off-by-one here silently desynchronizes the archive from the live feed.
+- **Batch the event inserts** (`addBatch`/`executeBatch` or a multi-row `VALUES`). A cascade can
+  emit a dozen events; a dozen round trips per command is the difference between a 2 ms and a 30 ms
+  commit.
+- Wrap the whole transaction in `SqlErrors.withRetries`. Retrying is safe precisely because
+  statement 1 is idempotent.
+- Only after a definitive commit, add the `Entry` to the in-memory list.
+
+`entriesFrom`/`size` are served from the in-memory list, exactly as `DurableJournal` does — SSE
+backfill is unchanged.
+
+### 4. `persistence/JournalFencedException.java`
+
+```java
+/** This container's epoch lease was revoked, or another writer owns a seq we tried to claim.
+    Fatal and non-retryable: two containers are live for one game. */
+public final class JournalFencedException extends RuntimeException {}
+```
+
+A distinct type because the handling differs: a retryable I/O failure rejects one command; a fencing
+failure means this process must stop serving the game.
+
+### 5. `persistence/GameRegistry.java` — the `game` row
+
+```java
+public final class GameRegistry {
+    /** Create a PROVISIONING row. Used by the manager, and by standalone provisioning. */
+    public UUID create(Journal.Seed seed, int catalogSchemaVersion, BuildInfo versions);
+
+    /** Container startup: bump epoch, PROVISIONING -> ACTIVE, stamp started_at.
+        Empty if the game is COMPLETED/ABANDONED or absent. */
+    public Optional<Lease> acquire(UUID gameId);
+
+    /** Terminal: stamp status/ended_at. Idempotent. */
+    public void complete(UUID gameId);
+
+    public record Lease(UUID gameId, int epoch, Journal.Seed seed) {}
+}
+```
+
+`acquire` runs:
+
+```sql
+UPDATE game
+SET epoch = epoch + 1,
+    status = CASE WHEN status = 'PROVISIONING' THEN 'ACTIVE' ELSE status END,
+    started_at = COALESCE(started_at, now())
+WHERE id = :game_id AND status IN ('PROVISIONING', 'ACTIVE')
+RETURNING epoch;
+```
+
+**Zero rows means refuse to start** — a container must never append past a `COMPLETED` game's final
+state. Fail startup with a message naming the game's actual status.
+
+The returned `epoch` is threaded into `PostgresJournal`, stamped on every `game_entry` row and
+checked on every append. A fenced container discovers it on its **next write** — the check rides
+along on work it was doing anyway, so no heartbeat is needed.
+
+### 6. `GameHost` — the `nextSeq` rollback (hurdle 1)
+
+`GameHost.java:184-185` currently reads:
+
+```java
+long firstSeq = nextSeq.getAndAdd(events.size());
+journal.append(firstSeq, command, events);
+```
+
+An `append` that throws leaves `nextSeq` permanently advanced past a seq range nothing owns. Change
+to:
+
+```java
+long firstSeq = nextSeq.getAndAdd(events.size());
+try {
+    journal.append(firstSeq, command, events);
+} catch (RuntimeException e) {
+    // Safe to un-burn: we are on the single writer thread, `current` has not been
+    // published, and fanOut has not run — nothing outside this frame has observed this
+    // seq range. `append` is required to be definitive (committed or not), so there is
+    // no case where the range is durable and we roll back over it.
+    nextSeq.addAndGet(-events.size());
+    throw e;
+}
+```
+
+The rollback's correctness rests entirely on `append` being definitive, which is task 3's job.
+Cross-reference the two in comments in both files, so a future reader who weakens either sees why
+the other breaks.
+
+Update the `applyOnWriter` javadoc too: it currently says a refusal "touches NOTHING"; it should
+also state that a *failed append* likewise leaves `current`, `nextSeq`, and the journal untouched.
+
+### 7. `GameHost` — surface persistence failure as a typed result
+
+`submit` currently wraps any writer exception in `IllegalStateException("the game host's single
+writer failed")`, which `CommandHandler` turns into a 500 — uninformative for the two new failure
+modes. Add a third variant:
+
+```java
+/** The command was legal and reduced, but could not be made durable. Nothing was committed;
+    the caller may retry the identical command safely. */
+record Unavailable(String reason, boolean fenced) implements SubmitResult {}
+```
+
+`SubmitResult` is `sealed … permits Accepted, Refused`, so this also means editing the `permits`
+clause — and every exhaustive `switch` over it becomes a compile error until it handles the new
+case. That is the desired behavior: the compiler enumerates every call site that must decide what
+to do with an undurable command. Work through them rather than adding a `default`.
+
+`CommandHandler` maps it to **503** (`Retry-After`) for a transient failure and **409** for
+`fenced = true`. Keep this clearly distinct from the existing **422** rule rejection — conflating
+them would tell a client its legal move was illegal.
+
+On the first fenced result, `ServerMain` logs at ERROR and initiates shutdown so the orchestrator
+restarts or reaps the container. Signal it; do not `System.exit` from inside the writer thread.
+
+### 8. Completion detection
+
+Add a commit listener to `GameHost` so `persistence` stays out of `host`'s imports:
+
+```java
+/** Invoked on the writer thread after each commit, with the newly published state.
+    Must not block; must not throw (a listener failure never fails a commit). */
+public void onCommit(Consumer<Committed> listener);
+```
+
+Wrap the listener call in a try/catch that logs — bookkeeping must never take down a committed game.
+
+On the first terminal state, derived from the existing `GameStatus.of(state)` / the flow stack's
+`Frame.GameOverFrame`, call `registry.complete(gameId)`. Do not re-implement any win-condition
+logic; the engine's `GameOverFrame` is the authority (§1's relay principle). Idempotent — a resumed
+container that folds into an already-terminal state must not double-write.
+
+### 9. `ServerMain` — resume-or-provision
+
+```
+MEMORY / FILE                     -> exactly today's behavior, unchanged
+POSTGRES + SCBG_GAME_ID present   -> registry.acquire(id)
+                                       -> PostgresJournal.load(db, id, engine, lease.epoch())
+                                       -> GameHost from the folded state
+POSTGRES + SCBG_GAME_ID absent    -> Bootstrap.twoPlayerBaseGame + registry.create + acquire
+                                       -> PostgresJournal.create
+```
+
+- **`MEMORY` remains the default and its path must not change at all.** Every existing test goes
+  through it; assert this with a test rather than by inspection.
+- Startup order: `Database.open` → `registry.acquire` → journal load/create → `GameHost` → Javalin.
+  If any step fails, exit non-zero with a diagnosable message rather than starting a server that
+  cannot persist.
+- Add a shutdown hook: stop the Javalin listener, close the `GameHost` writer (draining in-flight
+  commands, bounded to a few seconds), close the pool. A SIGTERM'd container should leave a clean
+  `ACTIVE` row for the next container to resume.
+- **Seat tokens are minted fresh per container** (`InMemorySeats.mint`), so they change across a
+  restart. Document this plainly in `ServerMain`'s javadoc and in the "As implemented" note — a
+  reader must not discover it from a bug report. (ch. 7 already makes `Seats` an interface so a
+  manager can later supply stable signed tokens.)
+
+---
+
+## Tests to write
+
+### Ported from `DurableJournalTest`
+
+`PostgresJournalTest` mirrors the existing durable-journal suite case for case, new backend:
+
+- **Round-trip:** drive a game through `GameHost`, then `PostgresJournal.load` on a fresh
+  `Database`; assert the rebuilt `GameState` **equals** the live one.
+- **Restart recovery:** provision → play Setup + one round → construct a *new* `GameHost` from
+  `load`'s output → assert the rebuilt `current` equals the pre-restart `current` **and** the next
+  committed command gets the correct next `seq` (no collision, no gap).
+- **Seed fidelity:** the `game` row round-trips `players` (in order), `ruleset` (including a
+  non-empty `PSet<Variant>` via `RulesetCodec`), and `seed`.
+- **No double-append:** loading a populated journal and committing one new command leaves exactly
+  `n + 1` entry rows.
+
+### New
+
+| Test | Asserts |
+|---|---|
+| `CodecContractTest` (extended) | `OutboundJson` serializes every `Event` permitted subtype; fails the build naming the variant on a gap. Verify it bites by temporarily removing a variant from the reflected set. |
+| `GameHostSeqRollbackTest` | With a `Journal` double throwing on the *k*-th append: the failed command's seq range is **reused** by the next successful command; the journal's seqs form a gap-free total order; `current` and the watermark are unchanged by the failure. **Must fail if task 6's try/catch is removed** — verify that. |
+| `PostgresJournalIdempotencyTest` | `append` twice with identical arguments leaves exactly one entry and its exact event set, and does not throw. Twice with the same `firstSeq` but a different command throws `JournalFencedException`. |
+| `PostgresJournalFencingTest` | Two journals on one `game_id`; bump `epoch` behind the first; its next `append` throws `JournalFencedException` and wrote nothing, while the second's succeeds. |
+| `AppendAtomicityTest` | A failure injected between the entry insert and the event insert leaves **neither** committed. |
+| `EventPersistenceTest` | After a driven game: `count(game_event) == sum(game_entry.event_count)`; seqs gap-free from 1 to `last_seq`; each stored event equals `OutboundJson.encode` of the event `reduce` emitted; every `entry_first_seq` resolves to a real entry. |
+| `EventSeqAlignmentTest` | Stored `game_event.seq` values match, one for one, the seqs `GameHost.fanOut` delivered to a subscriber over the same commands. |
+| `GameHostConcurrencyTest` (parameterized) | Re-run the **existing** concurrency test against `PostgresJournal` — it already asserts one gap-free total order and that folding the journal reproduces `current`, the properties most at risk here. Parameterize; do not duplicate. |
+| `GameRegistryLeaseTest` | `acquire` on `PROVISIONING` returns epoch 1 and flips to `ACTIVE`; a second returns epoch 2; on `COMPLETED` or an unknown id returns empty. |
+| `CompletionDetectionTest` | Driving to `Frame.GameOverFrame` sets `status = 'COMPLETED'` and `ended_at`; a container resumed onto an already-terminal state does not double-write. |
+| `ResumeAcrossRestartTest` | Provision → play → close → new `ServerMain.start` with the same `SCBG_GAME_ID` → identical `GameState`, correct next `seq`, epoch incremented by exactly 1. |
+| `MemoryModeUnchangedTest` | With `SCBG_PERSISTENCE` unset, `ServerMain.start` touches no persistence class and behaves as before. |
+| `JournalFoldTest` | The extracted fold matches pre-extraction `DurableJournal` behavior for a full fold and for a command refused by the current reducer (throws, naming the `firstSeq`). |
+
+**Regression gate:** the whole existing suite green with no database, and `DurableJournalTest`
+passing **unedited** after the `JournalFold` extraction.
+
+## Exit checklist
+
+- [ ] The drift alarm covers raw `Event`, shipped **before** any event was written.
+- [ ] `JournalFold` is the single from-scratch fold; `DurableJournalTest` passes unedited.
+- [ ] `PostgresJournal` implements `Journal` faithfully; entry + events + `last_seq` commit in one
+      transaction; event inserts are batched.
+- [ ] `append` is idempotent and epoch-fenced, and is **definitive** — it never returns or throws
+      leaving "did it commit?" unanswered.
+- [ ] Stored event seqs align exactly with what the live fan-out delivered.
+- [ ] `GameHost` rolls `nextSeq` back on a failed append, and a test proves the rollback is needed.
+- [ ] A killed container's replacement rebuilds an identical `GameState` and resumes `seq` correctly.
+- [ ] Two containers on one game cannot both write; the loser fails fast and stops serving.
+- [ ] `GameHostConcurrencyTest` green against Postgres.
+- [ ] Persistence failure ⇒ **503**, fenced ⇒ **409**, both distinct from the **422** rule rejection.
+- [ ] Completion recorded from the engine's own `GameOverFrame`, idempotently.
+- [ ] Seat-tokens-change-on-restart is documented.
+- [ ] `SCBG_PERSISTENCE=memory` unchanged; full existing suite green with no database.
+
+## Notes
+
+- **Why `GameHost` assigns the seq rather than the database.** One `reduce` can emit several events
+  that must occupy a *contiguous* run (ch. 2), and `first_seq` must be known before the insert for
+  the insert to be idempotent. `GameHost` assigning it and the database enforcing uniqueness gives
+  both properties.
+- **`GameHost.submit` returning implies durability.** Keep the append synchronous — a write-behind
+  buffer would quietly break the contract the whole durability story rests on. If append latency
+  ever becomes a real problem, the fix is a closer database.
+- **Measure the fold on load** and record the number in the "As implemented" note. A 3000-command
+  game is a few thousand `engine.reduce` calls; if that is comfortably under a second, no snapshot
+  machinery is warranted.
+
+---
+
+## As implemented (P2 — not started)
+
+_Record here when the phase closes — including the fold-timing measurement and whether the extended
+drift alarm found anything._
