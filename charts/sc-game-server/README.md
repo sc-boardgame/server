@@ -45,8 +45,13 @@ tokens:
   existingSecret: game-9f3c1a2b-tokens          # created by the manager, before the release
 ```
 
-The full reference is [`values.yaml`](values.yaml), which is commented per key;
-[`ci/manager-values.yaml`](ci/manager-values.yaml) is verbatim what the manager sends.
+The full reference is [`values.yaml`](values.yaml), which is commented per key.
+
+**The manager does not install it this way, and does not use a values file at all.** It builds the
+values inline as `spec.sources[0].helm.valuesObject` on one Argo CD `Application` per game — a
+game's parameters live on its CR, and deleting the CR deletes the game (manager plan D3). The files
+under [`ci/`](ci) mirror that output so CI can render it; they are **test fixtures, not deployment
+inputs**, and are excluded from the packaged chart for that reason. See [`ci/README.md`](ci/README.md).
 
 ## Values → environment
 

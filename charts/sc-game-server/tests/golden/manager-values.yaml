@@ -100,7 +100,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: game-server
-          image: registry.example.com/sc-boardgame/server:0.1.0-abcd1234
+          image: registry.example.com/sc-boardgame/server:0.0.0
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

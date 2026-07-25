@@ -1,6 +1,13 @@
+# ═════════════════════════════════════════════════════════════════════════════════════════════
+# A TEST FIXTURE. Nothing installs this file — see ci/README.md.
+#
 # Only the three values that have no sensible default. Everything else must render from
-# values.yaml alone — this is what proves "anything the manager does not set has a working
-# default in the chart" (contracts.md §1.2) rather than leaving it to hope.
+# values.yaml alone — this is what proves contracts.md §1.2's claim that "anything the manager does
+# not set must have a working default in the chart", which is otherwise just hope.
+#
+# It also covers the manager's real image path: with no image.tag, the chart must fall back to
+# .Chart.AppVersion.
+# ═════════════════════════════════════════════════════════════════════════════════════════════
 game:
   id: "00000000-0000-4000-8000-000000000001"
   players:

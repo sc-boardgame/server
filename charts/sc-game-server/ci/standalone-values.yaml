@@ -1,7 +1,13 @@
-# The portability case: no OpenShift Route, no database, no CORS, a NetworkPolicy on, and a
-# plain Kubernetes Ingress instead. Nothing here is a supported way to run a real game — it
-# exists so that a change which quietly makes the chart OpenShift-only, or which makes the
+# ═════════════════════════════════════════════════════════════════════════════════════════════
+# A TEST FIXTURE. Nothing installs this file — see ci/README.md.
+#
+# The portability case: no OpenShift Route, no database, no CORS, a NetworkPolicy on, and a plain
+# Kubernetes Ingress instead. NOTHING HERE IS A SUPPORTED WAY TO RUN A REAL GAME — in particular
+# database.enabled=false stores the game in the pod's memory, so it dies with the pod.
+#
+# It exists so that a change which quietly makes the chart OpenShift-only, or which makes the
 # database non-optional, fails in CI instead of the next time someone tries it elsewhere.
+# ═════════════════════════════════════════════════════════════════════════════════════════════
 game:
   id: "00000000-0000-4000-8000-000000000002"
   players:
