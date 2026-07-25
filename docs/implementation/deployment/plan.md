@@ -626,12 +626,25 @@ registry's own address on its bridge, so ARP went unanswered and kaniko failed a
     Get "https://registry.example.com/v2/": dial tcp 192.0.2.10:443: connect: no route to host
 
 which reads as a cluster or DNS outage and is neither. Three earlier builds had passed only because
-other networks happened to be holding the low chunks — a coin toss, not a fix. The build network is
-now **one shared network with an explicitly pinned subnet** (`172.30.99.0/24`), created idempotently
-because `capacity: 3` allows concurrent builds and the same fixed subnet cannot be allocated three
-times, and the job asserts both its subnet and its MTU before using it. Worth knowing beyond this
-repo: on this cluster *any* `docker network create` that lets Docker pick the subnet can swallow the
-LAN the cluster's own services live on.
+other networks happened to be holding the low chunks — a coin toss, not a fix.
+
+Separating what was measured from what was inferred, because the difference matters if this is ever
+revisited. **Measured:** this daemon allocates new networks out of `192.168.x.0/20`; Harbor resolves
+to `192.0.2.10`; and a container whose own bridge subnet contains an address nobody answers for
+fails with exactly `Host is unreachable` / `no route to host` — the address is *on-link*, so the
+kernel ARPs for it instead of routing, gets nothing, and returns `EHOSTUNREACH` rather than a
+timeout or a refusal. **Inferred:** that the failing build specifically drew `192.168.0.0/20`. The
+network was torn down with the job, so that cannot be recovered — but it is the only allocation that
+produces this exact error against this exact address, and pinning the subnet removes the question
+rather than answering it.
+
+The build network is now **one shared network with an explicitly pinned subnet** (`172.30.99.0/24`,
+checked on the runner for both Harbor reachability and MTU before being committed), created
+idempotently because `capacity: 3` allows concurrent builds and the same fixed subnet cannot be
+allocated three times. The job asserts both its subnet and its MTU before using it, since a
+pre-existing network of that name with either one wrong would silently reintroduce one of these two
+failures. Worth knowing beyond this repo: on this cluster *any* `docker network create` that lets
+Docker pick the subnet can swallow the LAN the cluster's own services live on.
 
 **10. Four workflow defects, each of which read as a different kind of error.**
 - **kaniko saw an empty context.** `docker run -v "$PWD:/workspace"` asks the *daemon* to bind a path
