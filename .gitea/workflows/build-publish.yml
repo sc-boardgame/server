@@ -150,13 +150,24 @@ jobs:
           # The real fix is one line in the runner's own deployment (give `dind` `--mtu=1400`),
           # which would let all four repos' pipelines drop these workarounds. That is a cluster
           # change, not this repo's to make. Until it happens, this is how a build gets a JDK.
-          docker create --name jdk-bin "${JDK_IMAGE}" >/dev/null
-          docker cp jdk-bin:/opt/java/openjdk /opt/java-openjdk
-          docker rm jdk-bin >/dev/null
+          # ── Unnamed containers, and that is not incidental ────────────────────────────────
+          # `docker create --name jdk-bin` looks tidier and cannot work here. The daemon is
+          # SHARED by every job on this runner and `capacity: 3` lets three run at once, so two
+          # concurrent jobs racing for the same container name means the loser dies with
+          #
+          #     Error response from daemon: Conflict. The container name "/jdk-bin" is already
+          #     in use by container "73a9b7c1bff1..."
+          #
+          # — observed, on a branch build that happened to overlap a master build of the same
+          # commit. `docker create` hands back an id; using it is both shorter and unable to
+          # collide. (The sibling manager pipeline's `--name helm-bin` has the same latent race.)
+          CID="$(docker create "${JDK_IMAGE}")"
+          docker cp "${CID}:/opt/java/openjdk" /opt/java-openjdk
+          docker rm "${CID}" >/dev/null
 
-          docker create --name gradle-bin "${GRADLE_IMAGE}" >/dev/null
-          docker cp gradle-bin:/opt/gradle /opt/gradle
-          docker rm gradle-bin >/dev/null
+          CID="$(docker create "${GRADLE_IMAGE}")"
+          docker cp "${CID}:/opt/gradle" /opt/gradle
+          docker rm "${CID}" >/dev/null
 
           echo "JAVA_HOME=/opt/java-openjdk" >> "$GITHUB_ENV"
           echo "/opt/java-openjdk/bin" >> "$GITHUB_PATH"
@@ -242,9 +253,11 @@ jobs:
           # failing chart-lint on both of the first two runs before helm was even installed. The
           # runner's own Docker daemon pulls images quickly and caches them; public CDNs over
           # plain egress do not work here. Same trick, same reason, as the JDK in `verify`.
-          docker create --name helm-bin "alpine/helm:${HELM_VERSION#v}" >/dev/null
-          docker cp helm-bin:/usr/bin/helm /usr/local/bin/helm
-          docker rm helm-bin >/dev/null
+          # Unnamed container for the same reason too: the daemon is shared and `capacity: 3`
+          # means two chart-lint jobs can race for one container name.
+          CID="$(docker create "alpine/helm:${HELM_VERSION#v}")"
+          docker cp "${CID}:/usr/bin/helm" /usr/local/bin/helm
+          docker rm "${CID}" >/dev/null
           chmod 0755 /usr/local/bin/helm
           helm version
 
@@ -531,10 +544,11 @@ jobs:
       - name: Install helm
         run: |
           set -euo pipefail
-          # Out of the image, not off get.helm.sh — see chart-lint's copy of this step.
-          docker create --name helm-bin "alpine/helm:${HELM_VERSION#v}" >/dev/null
-          docker cp helm-bin:/usr/bin/helm /usr/local/bin/helm
-          docker rm helm-bin >/dev/null
+          # Out of the image, not off get.helm.sh, and unnamed so concurrent jobs cannot race
+          # for the container name — see chart-lint's copy of this step for both reasons.
+          CID="$(docker create "alpine/helm:${HELM_VERSION#v}")"
+          docker cp "${CID}:/usr/bin/helm" /usr/local/bin/helm
+          docker rm "${CID}" >/dev/null
           chmod 0755 /usr/local/bin/helm
           helm version
 

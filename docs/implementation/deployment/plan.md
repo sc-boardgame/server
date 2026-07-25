@@ -646,6 +646,21 @@ pre-existing network of that name with either one wrong would silently reintrodu
 failures. Worth knowing beyond this repo: on this cluster *any* `docker network create` that lets
 Docker pick the subnet can swallow the LAN the cluster's own services live on.
 
+**9b. Fixed container names cannot be used on this runner either.**
+Lifting each tool out of an image was written as `docker create --name helm-bin …`, which is how
+the sibling manager pipeline does it. The daemon is **shared by every job on the runner** and
+`capacity: 3` lets three run at once, so two concurrent jobs racing for one container name means the
+loser dies before it has done anything:
+
+    Error response from daemon: Conflict. The container name "/jdk-bin" is already in use by
+    container "73a9b7c1bff1..."
+
+Observed the moment a branch build overlapped a master build of the same commit — i.e. as soon as
+anything ran in parallel, which on a three-slot runner is the normal case rather than the unlucky
+one. `docker create` returns an id; using that instead is shorter and cannot collide. Worth flagging
+to the sibling repos: **`manager`'s `--name helm-bin` carries the identical latent race**, and it
+has simply not had two chart jobs overlap yet.
+
 **10. Four workflow defects, each of which read as a different kind of error.**
 - **kaniko saw an empty context.** `docker run -v "$PWD:/workspace"` asks the *daemon* to bind a path
   that exists only inside the *job container*; the daemon is a separate `dind` sidecar, so it created
