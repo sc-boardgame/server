@@ -22,6 +22,23 @@ name: build-and-publish
 # time, before compiling a line. So every source job below builds that two-directory workspace
 # from two checkouts, and the engine revision comes from `.engine-ref` — see that file's header.
 #
+# ── Two things this file must never do again ─────────────────────────────────────────────────
+# Both cost this pipeline every run it had before the first artifact ever landed in Harbor, and
+# both are the kind of mistake that reads as a syntax error in the workflow rather than as what it
+# is. They are documented at the steps that fix them — `build-image`'s "Prepare Harbor auth" and
+# "Build & push" — but stated here too, because the natural edit re-introduces them:
+#   1. Do NOT interpolate a secret with `${{ }}` into a `run:` body. Pass it through `env:`.
+#      The Harbor robot name contains a `$`; the shell expands it before it is ever used.
+#   2. Do NOT bind-mount `$PWD` into a `docker run`. The daemon is a separate `dind` sidecar and
+#      that path does not exist in its filesystem. Stream the context in as a tar.
+#
+# ── And one thing about this runner that explains half the rest of the file ──────────────────
+# Its Docker daemon gives containers MTU 1500 on a pod network of 1400, so large downloads
+# black-hole silently while small ones are fine. That is why the JDK, Gradle and helm all arrive
+# as image layers instead of over HTTP, and why kaniko is put on a network of its own. The
+# measurements are in `verify`'s "Install the JDK and Gradle" step. Fixing it properly is one
+# `--mtu=1400` on the runner's `dind` sidecar, which is a cluster change, not this repo's.
+#
 # ── Required Gitea configuration ─────────────────────────────────────────────────────────────
 # Secrets (Settings -> Actions -> Secrets):
 #   HARBOR_USERNAME      robot account name (robot$sc-boardgame+sc-boardgame-ci)
@@ -35,9 +52,21 @@ name: build-and-publish
 #   RULES_ENGINE_REPO    default gitea_admin/rulesEngine
 #   RULES_ENGINE_REF     overrides .engine-ref for a one-off build without a commit
 
+# ── Why `deploy/**` triggers this too, and not just `master` ─────────────────────────────────
+# This pipeline's correctness can only be established by running it: kaniko's context handling,
+# the Harbor credentials and the OCI push all behave differently on the runner than they do
+# anywhere a human can try them first. With `branches: [master]` alone, the only way to test a
+# change to THIS FILE was to merge it — so every iteration landed on master whether it worked or
+# not, and the file reached three separate unrunnable states before anything was ever published.
+#
+# `deploy/**` is safe to add here precisely because this pipeline has no deploy step: it stops at
+# the registry. A branch build pushes `server:<sha8>` and nothing else — no chart (that stays
+# tag-only, see `publish-chart`'s `if:`), no gitops commit, no Argo CD sync. Nothing a branch
+# build produces can reach the cluster unless somebody deliberately pins that tag.
+# (ui-browser added `deploy/**` for the same reason, with the same tag-only guard on deploy.)
 on:
   push:
-    branches: [master]
+    branches: [master, "deploy/**"]
     tags: ["*"]
 
 env:
@@ -46,6 +75,14 @@ env:
   IMAGE_NAME: server
   CHART_NAME: sc-game-server
   HELM_VERSION: v3.16.3
+  # Same major as the Dockerfile's build stage. Lifted out of these images rather than fetched
+  # over the network — see the "Install the JDK and Gradle" step for the measurement behind that.
+  JDK_IMAGE: eclipse-temurin:24-jdk
+  # Must stay in step with gradle/wrapper/gradle-wrapper.properties; the build step asserts it.
+  GRADLE_IMAGE: gradle:8.14.0-jdk24
+  # The runner pod's network MTU. Kaniko's container is put on a network built to match it —
+  # see the "Build & push" step, which explains why that is load-bearing and not tuning.
+  POD_MTU: 1400
 
 jobs:
   # ───────────────────────────────────────────────────────────────────────────────────────────
@@ -80,35 +117,111 @@ jobs:
           path: rulesEngine
           fetch-depth: 0
 
-      - name: Set up JDK
-        uses: actions/setup-java@v4
-        with:
-          # Same major as the Dockerfile's build stage. A verify job that passes on a different
-          # JDK than the image builds with is a verify job that can miss the failure.
-          distribution: temurin
-          java-version: 24
+      - name: Install the JDK and Gradle
+        run: |
+          set -euo pipefail
+          # ── Why both toolchains come out of images, and neither off the internet ───────────
+          # This runner's Docker daemon hands every container an MTU of 1500 while the pod network
+          # it sits on is 1400, so any transfer whose path emits full-size segments black-holes.
+          # It is not a slow link — it is a silent one, and only for LARGE responses, which is why
+          # it reads as an unrelated failure every time. Measured from a container on this daemon:
+          #
+          #   registry.npmjs.org  4 MB   OK
+          #   repo1.maven.org     1 MB   OK
+          #   get.helm.sh        17 MB   timeout, 0 bytes        <- failed chart-lint twice
+          #   gradle-8.14-bin.zip 137 MB timeout, 0 bytes        <- failed this job
+          #   ...the same 137 MB on an otherwise identical network built with MTU 1400: 137391539
+          #                                                                             bytes, 0s
+          #
+          # So `actions/setup-java` (~190 MB) and the Gradle wrapper's own distribution download
+          # cannot work here, and the wrapper's failure is especially misleading: its
+          # `networkTimeout=10000` turns the black hole into
+          # `Downloading ... failed: timeout (10000ms)`, which reads like a flaky mirror.
+          #
+          # Image pulls are immune — they are performed by the daemon itself, in the pod's network
+          # namespace, at the pod's MTU. So every tool this job needs arrives as an image layer.
+          # `docker cp` out of a created-but-never-started container: nothing needs to execute,
+          # only the filesystem is wanted.
+          #
+          # The real fix is one line in the runner's own deployment (give `dind` `--mtu=1400`),
+          # which would let all four repos' pipelines drop these workarounds. That is a cluster
+          # change, not this repo's to make. Until it happens, this is how a build gets a JDK.
+          docker create --name jdk-bin "${JDK_IMAGE}" >/dev/null
+          docker cp jdk-bin:/opt/java/openjdk /opt/java-openjdk
+          docker rm jdk-bin >/dev/null
+
+          docker create --name gradle-bin "${GRADLE_IMAGE}" >/dev/null
+          docker cp gradle-bin:/opt/gradle /opt/gradle
+          docker rm gradle-bin >/dev/null
+
+          echo "JAVA_HOME=/opt/java-openjdk" >> "$GITHUB_ENV"
+          echo "/opt/java-openjdk/bin" >> "$GITHUB_PATH"
+          echo "/opt/gradle/bin" >> "$GITHUB_PATH"
+          /opt/java-openjdk/bin/java -version
 
       - name: Build and test
         run: |
           set -euo pipefail
+          # `gradle`, not `./gradlew` — the wrapper's first act is to fetch the 137 MB
+          # distribution the step above explains cannot arrive. Everything else the build
+          # downloads (Maven Central) is small enough to get through unharmed.
+          #
+          # Running a DIFFERENT Gradle than the one developers get from the wrapper would make
+          # this job verify something nobody else builds, so assert they match rather than hope.
+          # GRADLE_IMAGE above is the knob; gradle-wrapper.properties is the source of truth.
+          WRAPPER_VERSION="$(sed -n 's|.*/gradle-\([0-9][^-]*\)-bin\.zip.*|\1|p' \
+            server/gradle/wrapper/gradle-wrapper.properties)"
+          [ -n "$WRAPPER_VERSION" ] || { echo "::error::could not read the wrapper's Gradle version"; exit 1; }
+          gradle --version | grep -qE "^Gradle ${WRAPPER_VERSION}\$" || {
+            echo "::error::GRADLE_IMAGE (${GRADLE_IMAGE}) is not Gradle ${WRAPPER_VERSION}, which the wrapper pins"
+            gradle --version | grep '^Gradle' || true
+            exit 1
+          }
+
           cd server
-          ./gradlew --no-daemon build
+          gradle --no-daemon build
 
       - name: Report whether the DB-backed tests actually ran
         if: always()
         run: |
-          set -uo pipefail
+          # ── `set +e`, deliberately, and this step used to die on it ────────────────────────
+          # The runner invokes `run:` with `bash --noprofile --norc -e -o pipefail {0}`. `-e` is
+          # already on before the first line executes, and `set -uo pipefail` in the body does NOT
+          # turn it off. So when the earlier `Checkout rulesEngine` step failed and this
+          # `if: always()` step ran with no `server/build/` at all, the glob stayed literal, grep
+          # exited 2, and the step that exists to EXPLAIN a failure became a second failure of its
+          # own ("Process completed with exit code 2") stacked on top of the real one.
+          set +e
+          set -u
+
+          RESULTS_DIR=server/build/test-results/test
+          if ! ls "$RESULTS_DIR"/*.xml >/dev/null 2>&1; then
+            echo "::warning::no test results under $RESULTS_DIR — the build did not reach the test task"
+            echo "⚠️ **No test results were produced** — \`./gradlew build\` failed before the test task." \
+              >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           # PostgresTestBase gates on Docker with assumeTrue, so on a runner without a usable
           # Docker socket every database test reports as SKIPPED and the build still goes green.
           # That is the right behaviour for a laptop and the wrong thing to discover silently in
           # CI, so say it out loud either way.
-          SKIPPED=$(grep -rlo 'Docker is not available' server/build/test-results/test/*.xml 2>/dev/null | wc -l)
+          SKIPPED=$(grep -rl 'Docker is not available' "$RESULTS_DIR"/*.xml 2>/dev/null | wc -l)
+          TOTAL=$(ls -1 "$RESULTS_DIR"/*.xml | wc -l)
           if [ "$SKIPPED" -gt 0 ]; then
-            echo "::warning::$SKIPPED test class(es) SKIPPED their DB-backed cases — no Docker on this runner"
-            echo "⚠️ **$SKIPPED test class(es) skipped their PostgreSQL cases** (no Docker socket)." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::$SKIPPED of $TOTAL test class(es) SKIPPED their DB-backed cases — no usable Docker on this runner"
+            {
+              echo "### ⚠️ DB-backed tests were SKIPPED"
+              echo ""
+              echo "$SKIPPED of $TOTAL test classes skipped their PostgreSQL cases — Testcontainers"
+              echo "found no usable Docker daemon. The suite still reported success."
+            } >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "✅ DB-backed tests ran against a real PostgreSQL." >> "$GITHUB_STEP_SUMMARY"
+            echo "DB-backed tests ran against a real PostgreSQL ($TOTAL test classes)."
+            echo "### ✅ DB-backed tests ran against a real PostgreSQL ($TOTAL test classes)" \
+              >> "$GITHUB_STEP_SUMMARY"
           fi
+          exit 0
 
   # ───────────────────────────────────────────────────────────────────────────────────────────
   chart-lint:
@@ -120,9 +233,15 @@ jobs:
       - name: Install helm
         run: |
           set -euo pipefail
-          curl -sSfL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" -o /tmp/helm.tgz
-          tar -xzf /tmp/helm.tgz -C /tmp
-          install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+          # MEASURED, not preference: `curl https://get.helm.sh/helm-v3.16.3-linux-amd64.tar.gz`
+          # sat for five minutes on this runner and died with `curl: (28) SSL connection timeout`,
+          # failing chart-lint on both of the first two runs before helm was even installed. The
+          # runner's own Docker daemon pulls images quickly and caches them; public CDNs over
+          # plain egress do not work here. Same trick, same reason, as the JDK in `verify`.
+          docker create --name helm-bin "alpine/helm:${HELM_VERSION#v}" >/dev/null
+          docker cp helm-bin:/usr/bin/helm /usr/local/bin/helm
+          docker rm helm-bin >/dev/null
+          chmod 0755 /usr/local/bin/helm
           helm version
 
       - name: Lint against every ci/ values file
@@ -203,14 +322,46 @@ jobs:
           echo "ENGINE_SHA=$(git -C rulesEngine rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Prepare Harbor auth + CA for kaniko
+        # ── Secrets arrive as ENV. Never as `${{ }}` interpolated into the script body ────────
+        # That is not style. `${{ }}` pastes the secret's literal text into the shell source
+        # BEFORE bash parses it, and the Harbor robot account name contains a `$`
+        # (`robot$sc-boardgame+sc-boardgame-ci`). Inside the double quotes it needs,
+        # `$sc-boardgame` is then a parameter expansion, and under `set -u` the step dies with
+        #
+        #     line 4: sc: unbound variable
+        #
+        # which reads like a syntax error in this workflow rather than what it is — a value the
+        # shell was never supposed to parse. The sibling manager pipeline failed exactly this way
+        # before it was fixed the same way. As env, the value is never parsed as source.
+        #
+        # It also keeps the CA PEM out of the rendered script, which the job log echoes in full.
+        env:
+          HARBOR_USERNAME: ${{ secrets.HARBOR_USERNAME }}
+          HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+          HARBOR_CA: ${{ secrets.HARBOR_CA }}
         run: |
           set -euo pipefail
-          mkdir -p "$PWD/.docker"
-          AUTH="$(printf '%s:%s' "${{ secrets.HARBOR_USERNAME }}" "${{ secrets.HARBOR_PASSWORD }}" | base64 -w0)"
-          cat > "$PWD/.docker/config.json" <<EOF
+          : "${HARBOR_USERNAME:?HARBOR_USERNAME is not set on this repository}"
+          : "${HARBOR_PASSWORD:?HARBOR_PASSWORD is not set on this repository}"
+          : "${HARBOR_CA:?HARBOR_CA is not set on this repository}"
+
+          # OUTSIDE the workspace, on purpose. The build context below is `tar -cf - .` from the
+          # workspace root, so anything written there travels into the context volume; the
+          # committed `.dockerignore` would keep it out of the image, but the cheaper guarantee is
+          # for the credentials never to be in the archive at all.
+          CREDS="${RUNNER_TEMP:-/tmp}/harbor"
+          mkdir -p "$CREDS/.docker"
+          AUTH="$(printf '%s:%s' "$HARBOR_USERNAME" "$HARBOR_PASSWORD" | base64 -w0)"
+          cat > "$CREDS/.docker/config.json" <<EOF
           {"auths":{"${REGISTRY}":{"auth":"${AUTH}"}}}
           EOF
-          printf '%s' "${{ secrets.HARBOR_CA }}" > "$PWD/harbor-ca.crt"
+          printf '%s' "$HARBOR_CA" > "$CREDS/harbor-ca.crt"
+
+          # Prove the CA is a certificate rather than an empty or truncated secret. kaniko's
+          # failure mode for a bad one is a TLS error deep inside the push, minutes later.
+          grep -q 'BEGIN CERTIFICATE' "$CREDS/harbor-ca.crt" \
+            || { echo "::error::HARBOR_CA does not look like a PEM certificate"; exit 1; }
+          echo "CREDS=$CREDS" >> "$GITHUB_ENV"
 
       - name: Stage the build context
         run: |
@@ -224,6 +375,27 @@ jobs:
           ls -la
 
       - name: Build & push
+        # ── Why the context travels through a docker VOLUME and not a bind mount ─────────────
+        # The obvious form, `docker run -v "$PWD:/workspace" kaniko …`, cannot work here, and it
+        # fails in a way that reads like a typo in this file:
+        #
+        #     Error: error resolving dockerfile path: please provide a valid path to a Dockerfile
+        #     within the build context with --dockerfile
+        #
+        # `$PWD` is a path inside the JOB container. The `-v` flag is interpreted by the DAEMON,
+        # which on this runner is the shared `dind` sidecar with its own filesystem — it has no
+        # such path, so it helpfully creates an empty directory and mounts that. kaniko then
+        # correctly reports an empty context. There is nothing to bind instead: the job
+        # container's workspace is itself a named docker volume, not a host path.
+        #
+        # Streaming the context in as a tar avoids the question entirely — `docker run -i` pipes
+        # the archive to the daemon over the API, so no path has to mean the same thing on both
+        # sides. The credentials ride a SECOND volume (and were written outside the workspace to
+        # begin with), so they cannot reach the image or the build cache.
+        #
+        # This is the manager pipeline's fix (commit cf3028f), adapted: the archive is taken from
+        # the workspace ROOT, which here holds `server/` and `rulesEngine/` side by side plus the
+        # `.dockerignore` staged above — the two-directory context server/Dockerfile requires.
         run: |
           set -euo pipefail
           TAG="${{ steps.tag.outputs.TAG }}"
@@ -234,14 +406,60 @@ jobs:
             DESTINATIONS="$DESTINATIONS --destination ${IMAGE_REPO}/${IMAGE_NAME}:${{ github.ref_name }}"
           fi
 
+          CTX_VOL="scbg-server-ctx-${{ github.run_id }}"
+          AUX_VOL="scbg-server-aux-${{ github.run_id }}"
+          NET="scbg-server-net-${{ github.run_id }}"
+          cleanup() {
+            docker volume rm -f "$CTX_VOL" "$AUX_VOL" >/dev/null 2>&1 || true
+            docker network rm "$NET" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker volume create "$CTX_VOL" >/dev/null
+          docker volume create "$AUX_VOL" >/dev/null
+
+          # ── The network is load-bearing. Do not drop it to "simplify" this ────────────────
+          # kaniko runs each `RUN` in its own container's network namespace, and the FIRST thing
+          # server/Dockerfile does is `./gradlew`, which fetches the 137 MB Gradle distribution.
+          # On this daemon's default network that download black-holes: the daemon hands
+          # containers MTU 1500 while the pod network underneath is 1400, so large responses are
+          # silently dropped rather than refused (the measurement is in verify's toolchain step).
+          # A build on the default network dies minutes in, inside a Dockerfile, with what looks
+          # like a Gradle problem.
+          #
+          # A per-run network at the pod's own MTU removes it: same 137 MB, 0 seconds, complete.
+          # Per-run rather than shared because `capacity: 3` means three of these can exist at
+          # once, and a name collision would be a confusing cross-run failure.
+          docker network create --opt "com.docker.network.driver.mtu=${POD_MTU}" "$NET" >/dev/null
+
+          # The build context: both checkouts and the staged `.dockerignore`, which kaniko then
+          # applies itself from the context root.
+          tar -cf - . | docker run --rm -i -v "$CTX_VOL:/ctx" alpine:3 tar -xf - -C /ctx
+          # The credentials, kept OUT of the context on purpose.
+          tar -cf - -C "$CREDS" .docker harbor-ca.crt \
+            | docker run --rm -i -v "$AUX_VOL:/aux" alpine:3 tar -xf - -C /aux
+
+          # Prove the context actually arrived before spending minutes on a build that cannot
+          # work. All three, not just the Dockerfile: a context with `server/` but no
+          # `rulesEngine/` fails at Gradle CONFIGURATION time several minutes in, with an error
+          # about a missing project rather than about a missing directory.
+          docker run --rm -v "$CTX_VOL:/ctx" alpine:3 sh -c '
+            set -e
+            test -f /ctx/server/Dockerfile   || { echo "MISSING: server/Dockerfile"; exit 1; }
+            test -d /ctx/rulesEngine/src     || { echo "MISSING: rulesEngine/src"; exit 1; }
+            test -f /ctx/.dockerignore       || { echo "MISSING: .dockerignore"; exit 1; }
+          ' || { echo "::error::the build context did not reach the volume"; exit 1; }
+
           docker run --rm \
-            -v "$PWD:/workspace" \
-            -v "$PWD/.docker:/kaniko/.docker" \
+            --network "$NET" \
+            -e DOCKER_CONFIG=/aux/.docker \
+            -v "$CTX_VOL:/workspace" \
+            -v "$AUX_VOL:/aux" \
             gcr.io/kaniko-project/executor:v1.23.2 \
-            --context /workspace \
+            --context dir:///workspace \
             --dockerfile /workspace/server/Dockerfile \
             $DESTINATIONS \
-            --registry-certificate "${REGISTRY}=/workspace/harbor-ca.crt" \
+            --registry-certificate "${REGISTRY}=/aux/harbor-ca.crt" \
             --cache=true \
             --cache-repo "${IMAGE_REPO}/${IMAGE_NAME}-cache" \
             --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
@@ -271,9 +489,12 @@ jobs:
       - name: Install helm
         run: |
           set -euo pipefail
-          curl -sSfL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" -o /tmp/helm.tgz
-          tar -xzf /tmp/helm.tgz -C /tmp
-          install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+          # Out of the image, not off get.helm.sh — see chart-lint's copy of this step.
+          docker create --name helm-bin "alpine/helm:${HELM_VERSION#v}" >/dev/null
+          docker cp helm-bin:/usr/bin/helm /usr/local/bin/helm
+          docker rm helm-bin >/dev/null
+          chmod 0755 /usr/local/bin/helm
+          helm version
 
       - name: Compute versions
         id: ver
@@ -297,9 +518,24 @@ jobs:
 
       - name: Package and push
         if: steps.ver.outputs.SKIP == 'false'
+        # Secrets as ENV, for the same reason as the kaniko job's auth step: the robot account
+        # name contains a `$`, and interpolating it into the script body makes bash expand it as a
+        # parameter before the value is ever used. `--username "${{ secrets.HARBOR_USERNAME }}"`
+        # would have died with `line N: sc: unbound variable`, never reaching the registry.
+        env:
+          HARBOR_USERNAME: ${{ secrets.HARBOR_USERNAME }}
+          HARBOR_PASSWORD: ${{ secrets.HARBOR_PASSWORD }}
+          HARBOR_CA: ${{ secrets.HARBOR_CA }}
         run: |
           set -euo pipefail
-          printf '%s' "${{ secrets.HARBOR_CA }}" > harbor-ca.crt
+          : "${HARBOR_USERNAME:?HARBOR_USERNAME is not set on this repository}"
+          : "${HARBOR_PASSWORD:?HARBOR_PASSWORD is not set on this repository}"
+          : "${HARBOR_CA:?HARBOR_CA is not set on this repository}"
+
+          CA="${RUNNER_TEMP:-/tmp}/harbor-ca.crt"
+          printf '%s' "$HARBOR_CA" > "$CA"
+          grep -q 'BEGIN CERTIFICATE' "$CA" \
+            || { echo "::error::HARBOR_CA does not look like a PEM certificate"; exit 1; }
 
           # --app-version is load-bearing, not metadata: the chart's image helper falls back to
           # .Chart.AppVersion when image.tag is unset, so a released chart already knows which
@@ -309,11 +545,11 @@ jobs:
             --app-version "${{ steps.ver.outputs.APP_VERSION }}" \
             --destination .
 
-          echo "${{ secrets.HARBOR_PASSWORD }}" | helm registry login "${REGISTRY}" \
-            --username "${{ secrets.HARBOR_USERNAME }}" --password-stdin --ca-file harbor-ca.crt
+          printf '%s' "$HARBOR_PASSWORD" | helm registry login "${REGISTRY}" \
+            --username "$HARBOR_USERNAME" --password-stdin --ca-file "$CA"
 
           helm push "${CHART_NAME}-${{ steps.ver.outputs.CHART_VERSION }}.tgz" \
-            "oci://${IMAGE_REPO}" --ca-file harbor-ca.crt
+            "oci://${IMAGE_REPO}" --ca-file "$CA"
 
           {
             echo "### Chart"
