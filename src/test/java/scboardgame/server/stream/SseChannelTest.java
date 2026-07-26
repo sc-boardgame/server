@@ -105,7 +105,12 @@ class SseChannelTest {
             // case this catalog/seed variant needs the first command before anything fires.
             driveOneCommand();
 
-            Delivery first = waitForFirst(collector, java.time.Duration.ofSeconds(10));
+            // 20s, not 10: this waits on a freshly started server AND the engine's first Setup
+            // events, and the CI runner takes three jobs at once on Docker's vfs storage driver.
+            // It timed out here in run #20 and passed on the identical commit in #21 — while a
+            // concurrent job was simultaneously starving the same daemon. Every other wait in this
+            // file already uses 20s; this one was the outlier, not the slow path.
+            Delivery first = waitForFirst(collector, java.time.Duration.ofSeconds(20));
             assertTrue(first.seq() >= 1, "the first delivery must carry a real, positive seq: " + first);
             assertEquals(1, first.envelope().get("apiVersion").asInt());
             assertEquals(first.seq(), first.envelope().get("seq").asLong());
@@ -521,14 +526,21 @@ class SseChannelTest {
     }
 
     private static Delivery waitForFirst(Collector collector, java.time.Duration timeout) throws InterruptedException {
-        long deadline = System.nanoTime() + timeout.toNanos();
+        long startedAt = System.nanoTime();
+        long deadline = startedAt + timeout.toNanos();
         while (System.nanoTime() < deadline) {
             if (!collector.deliveries.isEmpty()) {
                 return collector.deliveries.get(0);
             }
             Thread.sleep(20);
         }
-        fail("timed out waiting for the first SSE delivery");
+        // Say what was actually observed. A bare "timed out" cannot distinguish a slow runner from
+        // a stream that never opened or one delivering malformed frames, which is the difference
+        // between raising this timeout and having a real bug — and it is the question anyone
+        // reading a CI failure has to answer first.
+        fail("timed out after " + java.time.Duration.ofNanos(System.nanoTime() - startedAt).toMillis()
+                + "ms waiting for the first SSE delivery; deliveries seen so far: "
+                + collector.deliveries.size());
         throw new AssertionError("unreachable");
     }
 
