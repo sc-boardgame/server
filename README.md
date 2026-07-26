@@ -31,13 +31,23 @@ through milestones without breaking the server; a contract test (the "drift alar
 client can drive a whole game (create → Setup → a full no-combat round) over HTTP, observe a
 per-seat-redacted SSE event feed, reconnect via `Last-Event-ID`, and the game is durably journalled
 and restart-recoverable — in memory, to a local file, or to a central PostgreSQL database. `./gradlew
-build` is green: **190 tests, 190 passed, 0 skipped, 0 failed**, including every database-backed
-test run for real against **PostgreSQL 17**. Deployment (G0–G5) then added env-driven provisioning,
-injected seat tokens, CORS, the `sc-game-server` Helm chart and the GitHub→Gitea→Harbor pipeline —
-`./gradlew build` is green at **245 tests, 245 passed, 0 skipped, 0 failed**. The container stack
+build` was green at **190 tests, 190 passed, 0 skipped, 0 failed** at P3's original writing,
+including every database-backed test run for real against **PostgreSQL 17**. Deployment (G0–G5)
+then added env-driven provisioning, injected seat tokens, CORS, the `sc-game-server` Helm chart and
+the GitHub→Gitea→Harbor pipeline, taking the green count to **245**. **Iteration 5's engine
+catch-up** (pin-forward from `d41ff8f` to `bf6039b` — research/special orders through event-card
+effects, M10.2–M11.6) then extended `CommandCodec.REGISTRY` from 48 to 65 entries and fixed a real
+`IdCodec` bug (inbound PCollections-typed fields were reconstructed as plain
+`ArrayList`/`LinkedHashSet`, which type-checked then threw at the canonical-constructor call — an
+HTTP 500, not a 400): `./gradlew build` is now green at **253 tests, 253 passed, 0 skipped, 0
+failed**. The container stack
 (`Dockerfile` +
 `docker-compose.yml`, see "Run with Docker" below) has been built and driven end to end, including a
 real restart-resume with a pinned `SCBG_GAME_ID`.
+
+**Known CI gap:** `rulesEngine`'s `ci/gitea-mirror` branch is still at `d41ff8f`, well behind the
+`bf6039b` this server now pins — a Gitea CI build will fail its sibling-checkout step until someone
+pushes the engine's current head to that branch. Local builds are unaffected. See `.engine-ref`.
 
 Requires a **Java 24 JDK** and the `rulesEngine` sibling checkout (the Gradle composite build
 finds it by walking up ancestor directories — no separate engine build step).

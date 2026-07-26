@@ -53,12 +53,17 @@ as it exists today. Every chapter is grounded in the real code (class and endpoi
 ## Status
 
 The server implements phases **S0–S6** (first version) plus the PostgreSQL persistence work
-**P1–P3**; `./gradlew build` is green with **190 tests, 190 passed, 0 skipped, 0 failed** —
-including every database-backed test, run for real against **PostgreSQL 17**. Engine **M8
-(combat) completed during the server's construction**, and the server absorbed it exactly as the
-design intended: the S2 drift alarm flagged the new battle commands/events, and a 14-line codec
-registry extension covered them — no structural change (see
-[ch. 8](08-engine-coupling-and-drift.md)).
+**P1–P3**; `./gradlew build` is green with **253 tests, 253 passed, 0 skipped, 0 failed** —
+including every database-backed test, run for real against **PostgreSQL 17**. (It was 190/190/0
+at P3's original writing; Iteration 5's M10.2–M11.6 engine catch-up — the 17-command codec
+registry extension, the `IdCodec` PVector/PSet fix, and the `RevealOrder` re-shape — added the
+rest, not further persistence work.) Engine **M8 (combat) completed during the server's
+construction**, and the server absorbed it exactly as the design intended: the S2 drift alarm
+flagged the new battle commands/events, and a 14-line codec registry extension covered them — no
+structural change (see [ch. 8](08-engine-coupling-and-drift.md)). Engine **M10.2–M11.6** (research/
+special orders, then event-card effects) repeated the pattern at a larger scale during Iteration 5
+— see [ch. 8](08-engine-coupling-and-drift.md)'s second drift-alarm section and
+[ch. 3](03-serialization-codec.md).
 
 **All 40 database-backed tests now run and pass**, against a real `postgres:17-alpine`
 Testcontainers instance: `MigrationTest`, `SchemaConstraintTest`, `PostgresJournalTest`,

@@ -143,10 +143,22 @@ reserved for the SSE stream, where each delivery travels alone):
 > times every friendly-or-empty area. With 12 planets of 2–4 areas each, a mid-game board plausibly
 > yields **thousands** of `PlayEventCard` entries in one response — not a bug (the endpoint is a
 > straight passthrough, ch. 1), but a real payload-size concern for a console that lists them
-> individually. If measurement in a live game confirms this is large enough to matter, the fix is an
-> engine/server conversation (a candidate cap, or a "resolutions are client-composed, like payments"
-> carve-out — the same exception the five construction commands already get for `payment`), not
-> something the console should paper over client-side.
+> individually.
+>
+> **Measured, Iteration 5 live verification** (`ui-browser/docs/agents/tasks/iteration5/
+> live-verification.md` §3d): a real two-seat hotseat game driven over HTTP from Setup to
+> `GAME_OVER` saw a largest single `GET /legal-commands` response of **40 entries / 6,260 bytes /
+> 39 `PlayEventCard` entries**, at Regrouping Step 8. That is far below "thousands" — **but the game
+> reached `GAME_OVER` during round 1**, before a board state that could be called "mid-game" ever
+> formed (few planets settled, small hands), so this measurement rules out only "already thousands
+> in round 1," which nobody predicted. **The mid/late-game concern above is neither confirmed nor
+> refuted** by this run; a true mid/late-game measurement (many planets held, several units per
+> area, several cards in hand) remains unmeasured. Treat both numbers as live — the "thousands"
+> worry and the "40 in round 1" observation — until someone measures a genuinely developed board.
+> If a future measurement confirms the concern, the fix is an engine/server conversation (a
+> candidate cap, or a "resolutions are client-composed, like payments" carve-out — the same
+> exception the five construction commands already get for `payment`), not something the console
+> should paper over client-side.
 
 ## Status-code policy
 
