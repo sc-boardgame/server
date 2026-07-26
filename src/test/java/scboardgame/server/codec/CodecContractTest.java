@@ -30,10 +30,10 @@ import org.junit.jupiter.api.Test;
  * shape the reflective serializer can't walk, the <em>server build</em> fails naming the uncovered
  * variant, rather than shipping a runtime gap.
  *
- * <p>The verified surface counts as measured here (printed on run): {@code Command} = 48,
- * {@code RedactedEvent} = 83, {@code Rejection} = 96 (as of engine M10.1's {@code BuildUnit}
- * destroy-cost field — up from 26/54/52 at S2's original writing, 40/70/80 at engine M8, 48/83/94
- * at engine M9; this is the drift the alarm was built to catch). These are asserted so a silent
+ * <p>The verified surface counts as measured here (printed on run): {@code Command} = 65,
+ * {@code RedactedEvent} = 115, {@code Rejection} = 118 (as of engine M11.6's event-card effects —
+ * up from 26/54/52 at S2's original writing, 40/70/80 at engine M8, 48/83/94 at engine M9, 48/83/96
+ * at engine M10.1; this is the drift the alarm was built to catch). These are asserted so a silent
  * engine change is loud.
  *
  * <p><b>Raw {@code Event} = 83, added by persistence P2 task 1.</b> Before P2 the alarm covered
@@ -50,7 +50,7 @@ class CodecContractTest {
      * redacted counterpart per raw event); that is an observation, not a guarantee, which is exactly
      * why the two are asserted independently rather than one being derived from the other.
      */
-    private static final int EVENT_SURFACE_COUNT = 83;
+    private static final int EVENT_SURFACE_COUNT = 115;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
@@ -63,7 +63,7 @@ class CodecContractTest {
         Set<String> stale = uncovered(CommandCodec.registeredTypes(), permitted);
         assertTrue(stale.isEmpty(), "CommandCodec registers a command the engine no longer defines: " + stale);
         System.out.println("[contract] Command permitted subtypes = " + permitted.size());
-        assertEquals(48, permitted.size(), "verified Command surface count drifted from 48");
+        assertEquals(65, permitted.size(), "verified Command surface count drifted from 65");
     }
 
     @Test
@@ -74,7 +74,7 @@ class CodecContractTest {
         }
         int count = RedactedEvent.class.getPermittedSubclasses().length;
         System.out.println("[contract] RedactedEvent permitted subtypes = " + count);
-        assertEquals(83, count, "verified RedactedEvent surface count drifted from 83");
+        assertEquals(115, count, "verified RedactedEvent surface count drifted from 115");
     }
 
     /**
@@ -112,7 +112,7 @@ class CodecContractTest {
         }
         int count = Rejection.class.getPermittedSubclasses().length;
         System.out.println("[contract] Rejection permitted subtypes = " + count);
-        assertEquals(96, count, "verified Rejection surface count drifted from 96");
+        assertEquals(118, count, "verified Rejection surface count drifted from 118");
     }
 
     @Test

@@ -62,6 +62,26 @@ combat added.
 > `CodecContractTest` after an engine update as *expected signal* — the alarm doing its job — and
 > extend the codec, rather than as a mystery regression.
 
+## The drift alarm in action, again (M10.2–M11.6 research/special orders + event cards)
+
+The pin-forward prerequisite that moved the server from engine M10.1 to M11.6 in one jump repeated
+the same pattern at a larger scale: 17 new `Command` variants (4 research/special-order, 13
+event-card-effect) fired the exact same "missing a registry entry for: […]" failure, closed the exact
+same way — 17 new registry lines under two new headings (`CommandCodec` §M10.2/M10.4,
+§M11.1–M11.6). But this pass also surfaced a variation on mechanism 3 the M8 pass didn't: **M11 is
+the first milestone to declare inbound fields typed as `org.pcollections.PVector`/`PSet`**
+(`Command.PlayEventCard.cards`, `Command.UseSpecializedStrategy.cards`, three fields on
+`EventCardResolution` variants). Because those types extend `java.util.List`/`Set`, the generic
+`Collection` branch in `IdCodec.decodeParameterized` *type-checked* against them and only failed at
+the canonical-constructor call — an `IllegalArgumentException` surfacing as an HTTP **500**, not the
+400 a malformed request should produce, and not caught by the registry-coverage half of the drift
+alarm at all (it is a construction-time failure, not a missing-variant one). The fix was still a
+localized one — two `isAssignableFrom` checks in `IdCodec`, ahead of the plain-`java.util` fallback —
+but it is a reminder that "the registry has an entry for it" and "the codec actually constructs it"
+are two different guarantees; see [ch. 3](03-serialization-codec.md)'s "PCollections-typed fields"
+section for the fix, and `CommandCodecRoundTripTest` for the round-trip coverage that would have
+caught this at test time (it did, once written) rather than at request time.
+
 ## Verified engine facts (and corrections found during implementation)
 
 The plan's engine-baseline table was written against a snapshot; implementation verified the surface

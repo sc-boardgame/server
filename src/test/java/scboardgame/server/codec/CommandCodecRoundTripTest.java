@@ -12,6 +12,7 @@ import engine.catalog.Race;
 import engine.catalog.Side;
 import engine.catalog.UnitDefId;
 import engine.command.Command;
+import engine.command.EventCardResolution;
 import engine.state.BaseId;
 import engine.state.CardId;
 import engine.state.CombatCardSlot;
@@ -24,6 +25,7 @@ import engine.state.PlayerId;
 import engine.state.ResourceCardId;
 import engine.state.RouteEndpoint;
 import engine.state.RouteId;
+import engine.state.SpecialResearchCapability;
 import engine.state.TransportId;
 import engine.state.UnitId;
 import java.util.List;
@@ -31,6 +33,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.pcollections.HashTreePSet;
+import org.pcollections.PSet;
+import org.pcollections.PVector;
+import org.pcollections.TreePVector;
 
 /**
  * Command round-trip for <em>every</em> variant (phase doc Tests): {@code Command → JSON → Command}
@@ -73,22 +79,24 @@ class CommandCodecRoundTripTest {
                 new RouteEndpoint(PLANET, Side.NORTH), new RouteEndpoint(new PlanetId("Umoja"), Side.SOUTH)));
         assertRoundTrips(new Command.PlaceStartingForces(PLAYER, List.of(0, 1, 2), ROUTE));
         // Planning.
-        assertRoundTrips(new Command.PlaceOrder(PLAYER, OrderType.BUILD, PLANET));
+        assertRoundTrips(new Command.PlaceOrder(PLAYER, OrderType.BUILD, PLANET, false));
+        assertRoundTrips(new Command.PlaceOrder(PLAYER, OrderType.BUILD, PLANET, true));
         // Execution.
         assertRoundTrips(new Command.RevealOrder(PLAYER, ORDER));
         assertRoundTrips(new Command.ExecuteOrder(PLAYER, ORDER));
         assertRoundTrips(new Command.TakeEventCardOption(PLAYER, ORDER));
         assertRoundTrips(new Command.PassBuildStep(PLAYER, ORDER));
         // Build.
-        assertRoundTrips(new Command.BuildWorkers(PLAYER, ORDER, 3, PAYMENT));
-        assertRoundTrips(new Command.BuildTransport(PLAYER, ORDER, ROUTE, PAYMENT));
-        assertRoundTrips(new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT, Set.of()));
-        assertRoundTrips(new Command.BuildBase(PLAYER, ORDER, 2, PAYMENT));
+        assertRoundTrips(new Command.BuildWorkers(PLAYER, ORDER, 3, PAYMENT, false));
+        assertRoundTrips(new Command.BuildTransport(PLAYER, ORDER, ROUTE, PAYMENT, false));
+        assertRoundTrips(new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT, Set.of(), false));
+        assertRoundTrips(new Command.BuildBase(PLAYER, ORDER, 2, PAYMENT, false));
         assertRoundTrips(new Command.PurchaseBuildingOrModule(PLAYER, ORDER,
-                new Command.PurchaseBuildingOrModule.Upgrade.Building(new BuildingDefId("terran_barracks")), PAYMENT));
+                new Command.PurchaseBuildingOrModule.Upgrade.Building(new BuildingDefId("terran_barracks")), PAYMENT,
+                false));
         assertRoundTrips(new Command.PurchaseBuildingOrModule(PLAYER, ORDER,
                 new Command.PurchaseBuildingOrModule.Upgrade.Module(new ModuleDefId(Race.TERRAN, ModuleType.SUPPLY)),
-                PAYMENT));
+                PAYMENT, false));
         // Mobilize.
         assertRoundTrips(new Command.MoveUnit(PLAYER, ORDER, new UnitId(UNIT_DEF, 3), 4));
         assertRoundTrips(new Command.TransportUnit(PLAYER, ORDER, new UnitId(UNIT_DEF, 3), ROUTE, 4));
@@ -130,6 +138,31 @@ class CommandCodecRoundTripTest {
         assertRoundTrips(new Command.DeclineCloakWithdrawal(PLAYER, ORDER, 0));
         assertRoundTrips(new Command.UseRecall(PLAYER, ORDER, new UnitId(UNIT_DEF, 9), 2));
         assertRoundTrips(new Command.ChooseSplashCasualty(PLAYER, ORDER, new UnitId(UNIT_DEF, 10)));
+        // Research & special orders (M10.2/M10.4).
+        assertRoundTrips(new Command.DrawResearchCombatCards(PLAYER, ORDER));
+        assertRoundTrips(new Command.PassResearchStep(PLAYER, ORDER));
+        assertRoundTrips(new Command.PurchaseTechnology(PLAYER, ORDER, "terran_missile_pods", PAYMENT));
+        assertRoundTrips(new Command.ChooseSpecialResearchCapability(
+                PLAYER, ORDER, SpecialResearchCapability.DRAW_EVENT_CARD));
+        assertRoundTrips(new Command.ChooseSpecialResearchCapability(
+                PLAYER, ORDER, SpecialResearchCapability.TECH_CARD_TO_HAND));
+        // Event-card effects (M11.1-M11.6).
+        assertRoundTrips(new Command.UseEventCardStartOfBattleAbility(PLAYER, ORDER, new EventCardId(30)));
+        assertRoundTrips(new Command.UseRetreatEventCard(PLAYER, ORDER, new EventCardId(31), 1));
+        assertRoundTrips(new Command.UseAdaptiveStrategy(PLAYER, ORDER, 0, new EventCardId(32)));
+        assertRoundTrips(new Command.ChooseAdaptiveStrategyCard(PLAYER, ORDER, 0, new CardId(33)));
+        assertRoundTrips(new Command.UseIndustrialStrategy(PLAYER, new EventCardId(34), PAYMENT));
+        assertRoundTrips(new Command.UseProgressiveStrategy(PLAYER, new EventCardId(35)));
+        assertRoundTrips(new Command.UseSpecializedStrategy(
+                PLAYER, new EventCardId(36), HashTreePSet.from(List.of(new CardId(37), new CardId(38)))));
+        assertRoundTrips(new Command.DeclineStrategyChoice(PLAYER, new EventCardId(39)));
+        assertRoundTrips(new Command.UsePreemptiveAction(
+                PLAYER, new EventCardId(40), OrderType.BUILD, false, PLANET));
+        assertRoundTrips(new Command.DeclinePreemptiveAction(PLAYER));
+        assertRoundTrips(new Command.UseUnexpectedAction(
+                PLAYER, new EventCardId(41), OrderType.MOBILIZE, true, PLANET));
+        assertRoundTrips(new Command.DeclineUnexpectedAction(PLAYER));
+        assertRoundTrips(new Command.UseDoubleTime(PLAYER, ORDER, new EventCardId(42)));
     }
 
     /**
@@ -168,13 +201,13 @@ class CommandCodecRoundTripTest {
         UnitId first = new UnitId(UNIT_DEF, 3);
         UnitId second = new UnitId(UNIT_DEF, 4);
         Command.BuildUnit withDestroys =
-                new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT, Set.of(first, second));
+                new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT, Set.of(first, second), false);
         ObjectNode json = CommandCodec.encode(withDestroys);
         assertTrue(json.get("destroys").isArray(), "a Set must encode as a JSON array");
         assertEquals(2, json.get("destroys").size());
         assertEquals(withDestroys, CommandCodec.decode(json), "a Set round-trips regardless of iteration order");
 
-        Command.BuildUnit noDestroys = new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT, Set.of());
+        Command.BuildUnit noDestroys = new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT, Set.of(), false);
         ObjectNode noDestroysJson = CommandCodec.encode(noDestroys);
         assertTrue(noDestroysJson.get("destroys").isArray(), "an empty Set must still encode as a JSON array");
         assertEquals(0, noDestroysJson.get("destroys").size());
@@ -193,7 +226,7 @@ class CommandCodecRoundTripTest {
 
     @Test
     void purchasePaymentMapEncodesAsArrayOfEntries() {
-        Command command = new Command.BuildWorkers(PLAYER, ORDER, 3, PAYMENT);
+        Command command = new Command.BuildWorkers(PLAYER, ORDER, 3, PAYMENT, false);
         ObjectNode json = CommandCodec.encode(command);
         assertTrue(json.get("payment").isArray(), "a Map must encode as an array of {key,value} entries");
         assertEquals(2, json.get("payment").size());
@@ -236,11 +269,106 @@ class CommandCodecRoundTripTest {
     @Test
     void upgradeUsesKindWhileCommandUsesType() {
         Command command = new Command.PurchaseBuildingOrModule(PLAYER, ORDER,
-                new Command.PurchaseBuildingOrModule.Upgrade.Building(new BuildingDefId("terran_barracks")), PAYMENT);
+                new Command.PurchaseBuildingOrModule.Upgrade.Building(new BuildingDefId("terran_barracks")), PAYMENT,
+                false);
         ObjectNode json = CommandCodec.encode(command);
         assertEquals("PurchaseBuildingOrModule", json.get(CommandCodec.TYPE_KEY).textValue());
         assertEquals("Building", json.get("upgrade").get(OutboundJson.KIND_KEY).textValue(),
                 "a nested sealed union uses \"@kind\", not \"@type\"");
+    }
+
+    /**
+     * The M11 PCollections gap (00-prerequisites-server-and-engine-pin.md §2.3): {@link
+     * Command.PlayEventCard}'s {@code cards} is a {@code PVector<EventCardId>}, not a {@code
+     * java.util.List}. Before the {@link IdCodec} fix, decoding this threw {@code
+     * IllegalArgumentException} at the canonical-constructor call (a 500), because the generic
+     * {@code Collection} branch built a plain {@code ArrayList} for it. Two cards plus a resolution
+     * for one of them (a {@link EventCardResolution.GainUnitsChoice}) also exercises the nested
+     * {@code Map<EventCardId, EventCardResolution>} field and the sealed-union nesting inside it.
+     */
+    @Test
+    void playEventCardWithTwoCardsAndGainUnitsChoiceRoundTrips() {
+        EventCardId first = new EventCardId(50);
+        EventCardId second = new EventCardId(51);
+        EventCardResolution.GainUnitsChoice resolution = new EventCardResolution.GainUnitsChoice(1, PLANET, 0);
+        Command.PlayEventCard command = new Command.PlayEventCard(
+                PLAYER, TreePVector.from(List.of(first, second)), Map.of(first, resolution));
+
+        ObjectNode json = CommandCodec.encode(command);
+        assertTrue(json.get("cards").isArray(), "a PVector must encode as a JSON array, same as a List");
+        assertEquals(2, json.get("cards").size());
+        assertTrue(json.get("resolutions").isArray(), "the resolutions Map must encode as an array of entries");
+
+        Command decoded = CommandCodec.decode(json);
+        assertEquals(command, decoded, "PlayEventCard must round-trip unchanged");
+        assertTrue(decoded instanceof Command.PlayEventCard back && back.cards() instanceof PVector<EventCardId>,
+                "the decoded cards field must actually be a PVector, not merely equal() to one");
+    }
+
+    /**
+     * {@link EventCardResolution.RelocateUnitsChoice}'s {@code units} is a {@code PVector<UnitId>} —
+     * the second PCollections-typed field the M11 fix covers, and the one that exercises the
+     * nested-sealed-union decode path ({@code EventCardResolution} inside {@code PlayEventCard}) at
+     * the same time as the other container kind used by {@code PlayEventCard.cards} itself.
+     */
+    @Test
+    void playEventCardWithRelocateUnitsChoiceRoundTrips() {
+        UnitId firstUnit = new UnitId(UNIT_DEF, 11);
+        UnitId secondUnit = new UnitId(UNIT_DEF, 12);
+        EventCardId card = new EventCardId(52);
+        EventCardResolution.RelocateUnitsChoice resolution = new EventCardResolution.RelocateUnitsChoice(
+                TreePVector.from(List.of(firstUnit, secondUnit)), PLANET, 1);
+        Command.PlayEventCard command = new Command.PlayEventCard(PLAYER, card, resolution);
+
+        ObjectNode json = CommandCodec.encode(command);
+        assertTrue(json.get("resolutions").get(0).get("value").get("units").isArray(),
+                "the nested PVector<UnitId> must encode as a JSON array");
+        assertEquals(command, CommandCodec.decode(json), "PlayEventCard/RelocateUnitsChoice must round-trip unchanged");
+    }
+
+    /**
+     * {@link Command.UseSpecializedStrategy}'s {@code cards} is a {@code PSet<CardId>} — the
+     * {@code PSet} half of the M11 PCollections fix, order-insensitive like {@code
+     * Command.BuildUnit.destroys}'s plain {@code Set} but additionally exercising the {@code
+     * PSet.class.isAssignableFrom} branch in {@code IdCodec.decodeParameterized}.
+     */
+    @Test
+    void useSpecializedStrategyPSetRoundTripsOrderInsensitively() {
+        CardId first = new CardId(60);
+        CardId second = new CardId(61);
+        PSet<CardId> cards = HashTreePSet.from(List.of(first, second));
+        Command.UseSpecializedStrategy command =
+                new Command.UseSpecializedStrategy(PLAYER, new EventCardId(53), cards);
+
+        ObjectNode json = CommandCodec.encode(command);
+        assertTrue(json.get("cards").isArray(), "a PSet must encode as a JSON array, same as a Set");
+        assertEquals(2, json.get("cards").size());
+
+        Command decoded = CommandCodec.decode(json);
+        assertEquals(command, decoded, "a PSet round-trips regardless of iteration order");
+        assertTrue(decoded instanceof Command.UseSpecializedStrategy back
+                        && back.cards() instanceof PSet<CardId>,
+                "the decoded cards field must actually be a PSet, not merely equal() to one");
+    }
+
+    /**
+     * {@link EventCardResolution.GainConquestPointChoice} is the zero-component variant — the shape
+     * most likely to trip a "records must have components" assumption in a hand-written decoder.
+     * {@code IdCodec.decodeSealed}/{@code decodeRecordObject} need no special case for it: an empty
+     * {@code RecordComponent[]} just means the allowed-fields set is the bare discriminator and the
+     * constructor args array is empty. Verified here rather than assumed (00-prerequisites doc §2.4).
+     */
+    @Test
+    void gainConquestPointChoiceZeroComponentRoundTrips() {
+        Command.PlayEventCard command =
+                new Command.PlayEventCard(PLAYER, new EventCardId(54), new EventCardResolution.GainConquestPointChoice());
+
+        ObjectNode json = CommandCodec.encode(command);
+        ObjectNode resolutionValue = (ObjectNode) json.get("resolutions").get(0).get("value");
+        assertEquals("GainConquestPointChoice", resolutionValue.get(OutboundJson.KIND_KEY).textValue());
+        assertEquals(1, resolutionValue.size(), "a zero-component record encodes as just the \"@kind\" discriminator");
+
+        assertEquals(command, CommandCodec.decode(json), "the zero-component resolution must round-trip unchanged");
     }
 
     @Test

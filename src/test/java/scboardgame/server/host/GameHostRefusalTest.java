@@ -38,7 +38,8 @@ class GameHostRefusalTest {
             // state sits on Frame.SetupFrame, so this must be refused with WrongPhase
             // (RuleId.RND_BG_030) regardless of which seat submits it.
             PlayerId player = provisioned.seats().get(0);
-            Command illegal = new Command.PlaceOrder(player, OrderType.BUILD, new engine.state.PlanetId("nowhere"));
+            Command illegal =
+                    new Command.PlaceOrder(player, OrderType.BUILD, new engine.state.PlanetId("nowhere"), false);
 
             GameHost.SubmitResult result = host.submit(player, illegal);
 

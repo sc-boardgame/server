@@ -75,6 +75,20 @@ is *flat* (`apiVersion` at top level); the SSE frame nests `apiVersion`/`seq`/`e
 - `GET /api/legal-commands` is a passthrough of `Engine.legalCommands` — each element is a fully-formed,
   ready-to-POST command object (offers one canonical payment per build/purchase candidate, not the
   whole payment space).
+  > **Payload-size caveat (engine M11, `PlayEventCard`).** `LegalCommandGenerator.
+  > legalPlayEventCards` crosses every held revealed card against every candidate
+  > `EventCardResolution`, and every 2-card pair against the cross product of both cards' own
+  > candidates. `relocateUnitsChoices` alone enumerates every subset up to `maxUnits` of one source
+  > area's units times every friendly-or-empty area in the galaxy; `gainUnitsChoices` enumerates
+  > every printed OR-branch times every friendly-or-empty area. With 12 planets of 2–4 areas each, a
+  > mid-game board plausibly yields **thousands** of `PlayEventCard` entries in a single response.
+  > This is mechanically fine for the codec (it's the same generic outbound encoder as everything
+  > else) but is a real UI/payload-size concern for a console that lists every entry — see
+  > [design ch. 4](design/04-http-api.md) and [ch. 3 §PCollections-typed fields](design/03-serialization-codec.md)
+  > for the encoding, and doc 03 §7 of the console iteration-5 plan for the client-side mitigation. If
+  > it proves too large in practice, the fix is an engine/server carve-out (a candidate cap, or
+  > treating resolutions as client-composed like the five construction commands' `payment` already
+  > is), not something a console should paper over.
 - `GET /api/view`'s `seq` is read **atomically** with the view, so it is the exact point to resume the
   SSE feed from.
 
@@ -173,9 +187,22 @@ The engine ships typed Java values with **no wire format**; the server owns the 
 
 - **Inbound commands** use **`@type`** = the variant's Java simple name.
 - **Everything else** — outbound events, rejections, and nested sealed unions (`Upgrade`,
-  `ResourceCardId`) — use **`@kind`** = the variant's simple name.
+  `ResourceCardId`, and — new at engine M11 — `EventCardResolution`) — use **`@kind`** = the
+  variant's simple name.
 
-The 48 valid inbound `@type` values are exactly the `Command` variant names from the
+**Two nested sealed unions as of engine M11:**
+- **`EventCardResolution`** (13 permitted record variants) is carried on `PlayEventCard.resolutions`
+  (`Map<EventCardId, EventCardResolution>`), keyed by the card it resolves; each entry's `value` is
+  tagged `@kind` like any other nested union. It needs no special-case codec support — the same
+  generic sealed-union machinery that already handles `Upgrade`/`ResourceCardId` covers it, including
+  the zero-component `GainConquestPointChoice` (encodes as just `{"@kind":"GainConquestPointChoice"}`,
+  no other keys).
+- **`Command.PurchaseBuildingOrModule.Upgrade`** (`Building`|`Module`) now appears **two places**: as
+  a direct command field (unchanged since before M11) and, new at M11.5, nested one level further
+  inside `EventCardResolution.PurchaseBuildingOrModuleChoice.upgrade` — the same type, same `@kind`
+  tagging, same codec, at two different nesting depths in the wire tree.
+
+The 65 valid inbound `@type` values are exactly the `Command` variant names from the
 [engine reference §3](../../rulesEngine/docs/api-reference.md#3-commands-client--engine-input):
 `ChooseFaction`, `PlacePlanet`, `PlaceBase`, `DeclineBasePlacement`, `PlaceZAxisRoute`,
 `PlaceStartingForces`, `PlaceOrder`, `RevealOrder`, `ExecuteOrder`, `TakeEventCardOption`,
@@ -187,15 +214,49 @@ The 48 valid inbound `@type` values are exactly the `Command` variant names from
 `PlaceCombatCardFromDeck`, `UnplaceCombatCard`, `ConfirmCardPlacement`, `ResolveSkirmish`,
 `ChooseSkirmishTarget`, `Retreat`, `UseStartOfBattleAbility`, `UseConsume`,
 `PassStartOfBattleAbilities`, `ChooseEndOfDestroyUnitsCasualty`, `WithdrawCloakedUnit`,
-`DeclineCloakWithdrawal`, `UseRecall`, `ChooseSplashCasualty` (the last eight are engine M9's
+`DeclineCloakWithdrawal`, `UseRecall`, `ChooseSplashCasualty` (these last eight are engine M9's
 combat-ability commands: Step 2 start-of-battle abilities, Cloaking's withdraw-or-decline choice,
 Recall, and the Step 7/8 forced-casualty choices — see
-[engine reference §3.6](../../rulesEngine/docs/api-reference.md#36-combat--while-a-battleframe-is-open-btl-bg-cbt-bg-gvf-bg-key-bg)).
+[engine reference §3.7 Combat](../../rulesEngine/docs/api-reference.md#37-combat--while-a-battleframe-is-open-btl-bg--cbt-bg--gvf-bg--key-bg-)
+— **note the section number moved from §3.6 to §3.7 when M10.2 inserted a Research-order section
+ahead of it**, so any older bookmark to §3.6 for combat is now stale),
+`DrawResearchCombatCards`, `PassResearchStep`, `PurchaseTechnology`,
+`ChooseSpecialResearchCapability` (engine M10.2/M10.4's research order and special orders — see
+[engine reference §3.6 Research order](../../rulesEngine/docs/api-reference.md#36-research-order-rch-bg---while-a-researchframe-is-open)),
+`UseEventCardStartOfBattleAbility`, `UseRetreatEventCard`, `UseAdaptiveStrategy`,
+`ChooseAdaptiveStrategyCard` (engine M11.1/M11.2's own additions to Combat §3.7 above — a
+battle-modifier Event-card ability and the Adaptive Strategy card-swap, both usable in place of the
+ordinary Step 2/6 commands), `UseIndustrialStrategy`, `UseProgressiveStrategy`,
+`UseSpecializedStrategy`, `DeclineStrategyChoice` (engine M11.2's Strategy-card family, resolved
+before Regrouping Steps 1–7 run — see
+[engine reference §3.8 Regrouping phase](../../rulesEngine/docs/api-reference.md#38-regrouping-phase--steps-8--9-regr-bg-);
+`PlayEventCard`/`DeclineEventCards`/`DiscardCombatCards` above are the same §3.8's Step 8/9
+commands — `PlayEventCard`'s variant name is unchanged but its shape grew, see below),
+`UsePreemptiveAction`, `DeclinePreemptiveAction`, `UseUnexpectedAction`, `DeclineUnexpectedAction`,
+`UseDoubleTime` (engine M11.6's three planning-time-triggered event cards — these do **not** route
+through `PlayEventCard`; they are their own top-level commands, documented at
+[engine reference §3.2 Planning phase](../../rulesEngine/docs/api-reference.md#32-planning-phase-plan-bg-)
+and
+[§3.3 Execution phase](../../rulesEngine/docs/api-reference.md#33-execution-phase--reveal--resolve-exec-bg-)).
 
 > Engine M10.1 added a trailing `destroys` field (`Set<UnitId>`, a tech-required unit's build-time
 > destroy cost) to `BuildUnit` — `{"@type":"BuildUnit","player":...,"order":...,"unit":...,
 > "areaIndex":...,"payment":[...],"destroys":[...]}` — encoded/decoded generically like any other
-> `Set` (§4 value encoding rules below); no new command variant, so the count above stays 48.
+> `Set` (§4 value encoding rules below); no new command variant.
+>
+> Engine M10.2–M10.4 added a trailing `special`/`useSpecialDiscount` boolean to `PlaceOrder`,
+> `BuildWorkers`, `BuildTransport`, `BuildUnit`, `BuildBase`, and `PurchaseBuildingOrModule` (whether
+> the command claims the special order's own discount/branch) — again a field change, not a new
+> variant, encoded/decoded generically like any other `boolean`.
+>
+> **Engine M11 introduced the first inbound `org.pcollections`-typed fields**: `PlayEventCard.cards`
+> (`PVector<EventCardId>`, replacing the old single `EventCardId card`) and `UseSpecializedStrategy.
+> cards` (`PSet<CardId>`). Both encode as a plain JSON array (§4 value encoding rules below), exactly
+> like a `List`/`Set` — the wire shape is unchanged; only the server-side reconstruction needed a
+> raw-type conversion (`IdCodec` converts to `TreePVector`/`HashTreePSet` ahead of the generic
+> `Collection` branch, because `PVector extends List` / `PSet extends Set` type-check against it but
+> don't construct correctly through it). Two more `PVector`/`PSet` fields live one level down, inside
+> `EventCardResolution` — see "Two nested sealed unions" above.
 
 ### Value encoding rules
 
@@ -223,7 +284,7 @@ job (a well-formed-but-illegal command becomes a `Rejection` / `422`).
 
 **Submit a command** (`type` field coexists with the `@type` discriminator — exactly the collision the `@` prefix protects):
 ```json
-{ "@type": "PlaceOrder", "player": "player1", "type": "BUILD", "planet": "char" }
+{ "@type": "PlaceOrder", "player": "player1", "type": "BUILD", "planet": "char", "special": false }
 ```
 Single-field: `{"@type":"DeclineEventCards","player":"player1"}`.
 
@@ -233,8 +294,21 @@ Single-field: `{"@type":"DeclineEventCards","player":"player1"}`.
   "player": "player1",
   "order": { "owner": "player1", "type": "MOBILIZE", "special": false, "index": 0 },
   "upgrade": { "@kind": "Building", "id": "terran_barracks" },
-  "payment": [ { "key": { "@kind": "AreaResourceCardId", "planet": "char", "areaIndex": 0 }, "value": 1 } ] }
+  "payment": [ { "key": { "@kind": "AreaResourceCardId", "planet": "char", "areaIndex": 0 }, "value": 1 } ],
+  "useSpecialDiscount": false }
 ```
+
+**`PlayEventCard` with a resolution** (engine M11: `cards` a `PVector<EventCardId>`, `resolutions` a
+`Map<EventCardId, EventCardResolution>` — the resolution nests a second sealed union inside the
+command, tagged `@kind` just like `Upgrade` above):
+```json
+{ "@type": "PlayEventCard",
+  "player": "player1",
+  "cards": [ 9 ],
+  "resolutions": [ { "key": 9, "value": { "@kind": "GainUnitsChoice", "optionIndex": 0, "planet": "char", "areaIndex": 0 } } ] }
+```
+A card that needs no resolution (most of them) simply has no entry in `resolutions` — it is never
+required to be present with a placeholder value.
 
 **Streamed event** (`GET /api/events`):
 ```
@@ -249,11 +323,14 @@ data: {"apiVersion":1,"seq":7,"event":{"@kind":"OrderPlaced","owner":"player1","
 
 Every rejection carries a `rule` component (a `RuleId` enum `name()`); see the
 [engine reference §4](../../rulesEngine/docs/api-reference.md#4-rejections-why-a-command-was-refused).
-The `Rejection` surface is 96 variants as of engine M10.1 (up from 94 at engine M9), the two new
-ones being `BuildingLevelSkipped` (`{"track":...,"currentLevel":...,"attemptedLevel":...,"rule":...}`)
-and `InvalidTechRequiredUnitDestroyCost` (`{"requiredType":...,"requiredCount":...,"rule":...}`), both
-tied to `BuildUnit`'s new `destroys` field above — encoded/decoded with no new codec code, same as
-every other `Rejection`.
+The `Rejection` surface is 118 variants as of engine M11.6 (up from 96 at engine M10.1, itself up
+from 94 at engine M9 — two of the M10.1 additions were `BuildingLevelSkipped`
+(`{"track":...,"currentLevel":...,"attemptedLevel":...,"rule":...}`) and
+`InvalidTechRequiredUnitDestroyCost` (`{"requiredType":...,"requiredCount":...,"rule":...}`), both
+tied to `BuildUnit`'s new `destroys` field above). The 22 further M10.2–M11.6 additions (research,
+special orders, and every event-card family) encode/decode with no new codec code, same as every
+other `Rejection` — outbound is fully generic, so a new `Rejection` variant is only ever a count
+change here, never a code change.
 
 ### Redaction boundary
 

@@ -15,6 +15,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.pcollections.HashTreePSet;
+import org.pcollections.PSet;
+import org.pcollections.PVector;
+import org.pcollections.TreePVector;
 
 /**
  * The id encoding/decoding seam (architecture.md §4.4, plan.md Hurdle 2), applied identically
@@ -41,6 +45,18 @@ import java.util.Set;
  * {@code OrderId(PlayerId, OrderType, boolean, int)}, {@code RouteEndpoint(PlanetId, Side)}, and the
  * sealed {@code ResourceCardId} ({@code AreaResourceCardId(PlanetId, int)} | {@code
  * PermanentResourceId(PlayerId, int)}).
+ *
+ * <p><b>PCollections-typed fields (engine M11):</b> {@code org.pcollections.PVector} extends {@code
+ * java.util.List} and {@code PSet} extends {@code java.util.Set}, so a field declared as one of them
+ * ({@code Command.PlayEventCard.cards}, {@code Command.UseSpecializedStrategy.cards}, {@code
+ * EventCardResolution.GainTransportsChoice.routes}, {@code EventCardResolution.DepleteAreasChoice.
+ * areas}, {@code EventCardResolution.RelocateUnitsChoice.units}) type-checks against the generic
+ * {@code Collection} branch below. It does not, however, construct correctly there: the canonical
+ * record constructor is invoked reflectively, and a plain {@code ArrayList}/{@code LinkedHashSet}
+ * handed to a {@code PVector}/{@code PSet}-typed parameter throws {@code IllegalArgumentException}
+ * at construction time (a 500, not the 400 a malformed request should produce) rather than at any
+ * earlier type-check. {@link #decodeParameterized} converts by raw type ({@code TreePVector.from}/
+ * {@code HashTreePSet.from}) before falling back to the plain {@code java.util} reconstruction.
  */
 public final class IdCodec {
 
@@ -91,6 +107,20 @@ public final class IdCodec {
             List<Object> items = new ArrayList<>();
             for (JsonNode element : node) {
                 items.add(decode(args[0], element));
+            }
+            // PVector/PSet (org.pcollections) both extend java.util's List/Set respectively, so they
+            // type-check against the generic Collection branch below — but the canonical record
+            // constructor for a PCollections-typed field (Command.PlayEventCard.cards,
+            // Command.UseSpecializedStrategy.cards, EventCardResolution.GainTransportsChoice.routes,
+            // EventCardResolution.DepleteAreasChoice.areas, EventCardResolution.RelocateUnitsChoice.units
+            // — the first inbound fields to use them, M11) is invoked reflectively, which does NOT
+            // auto-convert an ArrayList/LinkedHashSet to the declared PVector/PSet type: it throws
+            // IllegalArgumentException (surfacing as a 500, not a 400). Convert by raw type first.
+            if (PVector.class.isAssignableFrom(raw)) {
+                return TreePVector.from(items);
+            }
+            if (PSet.class.isAssignableFrom(raw)) {
+                return HashTreePSet.from(items);
             }
             return Set.class.isAssignableFrom(raw) ? new LinkedHashSet<>(items) : items;
         }

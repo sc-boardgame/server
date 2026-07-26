@@ -102,11 +102,14 @@ re-implements legality, and never re-implements "what is public." It forwards re
 server's job is to *transport* them, not understand them. This is what lets the engine keep churning
 through its milestones without breaking the server — see [ch. 8](08-engine-coupling-and-drift.md).
 
-## Combat (engine state today)
+## Combat, research, and event cards (engine state today)
 
-Engine **M8 (combat) is complete** — real battles (skirmish pairing, support assignment, combat-card
-placement, retreat, resolution) landed during the server's construction. The server models none of the
-combat rules itself — it relays whatever the engine emits — so absorbing M8 was exactly the codec
-extension the design predicted: the drift alarm flagged the new battle commands/events, and the one
-command registry grew by 14 entries with no structural change (ch. 3, 8). Later engine milestones
-(Brood War, variants) arrive the same way.
+Engine **M11.6 is complete** — combat (M8), combat abilities (M9), research/special orders (M10),
+and event-card effects (M11) all landed during the server's construction. The server models none of
+these rules itself — it relays whatever the engine emits — so absorbing each milestone was exactly
+the codec extension the design predicted: the drift alarm flagged every new command/event, and the
+one command registry grew from 26 to 65 entries (40 at M8, 48 at M9, 52 at M10.4, 65 at M11.6) with
+no structural change (ch. 3, 8). M11 also introduced the first inbound `org.pcollections`-typed
+fields, which needed one small `IdCodec` addition (convert by raw type ahead of the generic
+`Collection` branch) rather than a structural one — see [ch. 3](03-serialization-codec.md). Later
+engine milestones (Brood War, variants) arrive the same way.

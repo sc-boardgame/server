@@ -133,7 +133,20 @@ reserved for the SSE stream, where each delivery travels alone):
 ```
 
 **`GET /api/catalog`** — the engine's `CatalogExporter.toJson` output verbatim, including
-`"schemaVersion": 16`. **`GET /api/health`** — `{ "apiVersion": 1, "status": "ok" }`.
+`"schemaVersion": 31`. **`GET /api/health`** — `{ "apiVersion": 1, "status": "ok" }`.
+
+> **`GET /api/legal-commands` payload size (engine M11).** `LegalCommandGenerator.
+> legalPlayEventCards` crosses every held revealed card against every candidate
+> `EventCardResolution`, and every 2-card pair against the cross product of both cards' candidates.
+> `relocateUnitsChoices` alone enumerates every subset up to `maxUnits` of one area's units times
+> every friendly-or-empty area in the galaxy; `gainUnitsChoices` enumerates every printed OR-branch
+> times every friendly-or-empty area. With 12 planets of 2–4 areas each, a mid-game board plausibly
+> yields **thousands** of `PlayEventCard` entries in one response — not a bug (the endpoint is a
+> straight passthrough, ch. 1), but a real payload-size concern for a console that lists them
+> individually. If measurement in a live game confirms this is large enough to matter, the fix is an
+> engine/server conversation (a candidate cap, or a "resolutions are client-composed, like payments"
+> carve-out — the same exception the five construction commands already get for `payment`), not
+> something the console should paper over client-side.
 
 ## Status-code policy
 
