@@ -108,7 +108,7 @@ route:
   enabled: true
   # The manager sets this to game-<shortId>.apps.<cluster-domain>. Empty lets the router assign.
   host: ""
-  tls: {}
+  # tls:
     #termination: edge
     #insecureEdgeTerminationPolicy: Redirect
   annotations:
