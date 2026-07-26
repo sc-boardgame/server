@@ -94,8 +94,8 @@ database:
 cors:
   enabled: true
   allowedOrigins:
-    - https://play.apps.example.com
-    - https://manager.apps.example.com
+    - https://game.starcraft.copjo.de
+    - https://starcraft.copjo.de
 
 service:
   type: ClusterIP
