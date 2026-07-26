@@ -82,7 +82,7 @@ class CommandCodecRoundTripTest {
         assertRoundTrips(new Command.PlaceOrder(PLAYER, OrderType.BUILD, PLANET, false));
         assertRoundTrips(new Command.PlaceOrder(PLAYER, OrderType.BUILD, PLANET, true));
         // Execution.
-        assertRoundTrips(new Command.RevealOrder(PLAYER, ORDER));
+        assertRoundTrips(new Command.RevealOrder(PLAYER, PLANET));
         assertRoundTrips(new Command.ExecuteOrder(PLAYER, ORDER));
         assertRoundTrips(new Command.TakeEventCardOption(PLAYER, ORDER));
         assertRoundTrips(new Command.PassBuildStep(PLAYER, ORDER));
@@ -212,6 +212,26 @@ class CommandCodecRoundTripTest {
         assertTrue(noDestroysJson.get("destroys").isArray(), "an empty Set must still encode as a JSON array");
         assertEquals(0, noDestroysJson.get("destroys").size());
         assertEquals(noDestroys, CommandCodec.decode(noDestroysJson));
+    }
+
+    /**
+     * {@link Command.RevealOrder} was re-shaped from {@code (player, order: OrderId)} to
+     * {@code (player, planet: PlanetId)}: naming a specific {@code OrderId} demanded the caller know
+     * an engine-assigned index it had no principled way to track, so {@code
+     * ExecutionDecider.decideRevealOrder} now resolves the top-of-stack order itself and the command
+     * only needs to say which planet. Pinned explicitly (beyond the generic round-trip above) so a
+     * future accidental revert to the {@code OrderId} shape fails here by field name, not just by a
+     * compile error in a test that happens to still use an {@code OrderId}-shaped constant.
+     */
+    @Test
+    void revealOrderTakesPlayerAndPlanetNotAnOrderId() {
+        Command.RevealOrder command = new Command.RevealOrder(PLAYER, PLANET);
+        ObjectNode json = CommandCodec.encode(command);
+        assertEquals("RevealOrder", json.get(CommandCodec.TYPE_KEY).textValue());
+        assertEquals(PLANET.name(), json.get("planet").textValue(), "the wire field must be \"planet\"");
+        assertTrue(!json.has("order"), "RevealOrder must no longer carry an \"order\" field");
+        assertEquals(2, json.size() - 1, "RevealOrder must carry exactly player+planet, plus the @type tag");
+        assertEquals(command, CommandCodec.decode(json));
     }
 
     /** {@link Command.UnplaceCombatCard}'s {@code CombatCardSlot} field round-trips as an enum name. */

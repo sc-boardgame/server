@@ -42,4 +42,17 @@
 # every push, the branch name resolves, and this can go back to being one word. Until then, moving
 # the server to a newer engine means moving this SHA and mirroring that revision — both halves,
 # or the build fails here again.
-69ed705504f4e61793b47e3065ea0d85e5e91370
+#
+# ── 2026-07-26: pinned ahead of the mirror, on purpose ─────────────────────────────────────────
+# Moved from 7b5a9f4 to bf6039b (`Fix Command.RevealOrder to take (player, planet), not (player,
+# OrderId)`), a clean fast-forward descendant of 7b5a9f4. Per the paragraph above, moving the
+# server to a newer engine is supposed to mean moving *both* halves — this SHA and mirroring that
+# revision onto `ci/gitea-mirror` — but that second half has NOT been done here: `ci/gitea-mirror`
+# is still at `d41ff8f`, well behind even the *previous* pin, let alone this one. That means a
+# Gitea CI build against this ref will fail the sibling-checkout step exactly the way the `main`
+# story above describes, until someone pushes rulesEngine's `main` (or this commit) to
+# `ci/gitea-mirror`. This is known and deliberate, not an oversight: local `./gradlew
+# compileTestJava`/`test` were run against this exact tree via the local ancestor-walk path (no
+# Gitea involved), which is what this pin is asserting is true. Do not "fix" this by pushing to
+# the mirror as a side effect of an unrelated change — that push is its own reviewable act.
+a2c070dcbd6f80ac108284f117f198a13c6a8bc9
