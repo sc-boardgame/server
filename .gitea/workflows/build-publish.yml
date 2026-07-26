@@ -3,7 +3,8 @@ name: build-and-publish
 # The Gitea half of the pipeline. GitHub mirrors here (.github/workflows/push-to-gitea.yml), the
 # self-hosted runner picks it up, and:
 #   - verify:        ./gradlew build — compiles engine + server and runs the whole suite
-#   - chart-lint:    helm lint + render every ci/ values file + diff against the committed golden
+#   - chart-lint:    helm lint of the chart's real defaults + a golden render diff of the ci/
+#                    fixtures (which never reads values.yaml) + the schema-rejects-bad-values check
 #   - build-image:   kaniko builds the server image and pushes it to Harbor
 #   - publish-chart: on a SEMVER TAG, packages sc-game-server and pushes it to Harbor as OCI
 #
@@ -261,20 +262,25 @@ jobs:
           chmod 0755 /usr/local/bin/helm
           helm version
 
-      - name: Lint against every ci/ values file
+      - name: Lint the chart's real defaults against every ci/ values file
         run: |
           set -euo pipefail
           # Linting bare values.yaml would FAIL, and correctly so: game.id, game.players and
           # tokens.existingSecret have no sensible defaults, and values.schema.json rejects the
           # placeholders. Each ci/ file supplies a complete, realistic set — which is also what
           # makes this a real check rather than a syntax pass.
+          #
+          # THIS is the step that reads the chart's own values.yaml, and the only one that should.
+          # `helm lint` renders the templates, so a default that is broken or missing fails here —
+          # while a default that merely CHANGED (a new CORS origin, a different registry) does not,
+          # which is the whole point of the split. The golden step below never sees this file.
           for values in charts/${CHART_NAME}/ci/*.yaml; do
             echo "::group::helm lint $(basename "$values")"
             helm lint charts/${CHART_NAME} --strict -f "$values"
             echo "::endgroup::"
           done
 
-      - name: Render every ci/ values file and diff against the golden output
+      - name: Render the ci/ fixtures and diff against the golden output
         run: |
           set -euo pipefail
           # The golden files are the point of this job: the chart's load-bearing details (the
@@ -282,6 +288,10 @@ jobs:
           # SCBG_* env set) are things a well-meaning edit can drop without breaking `helm lint`.
           # A diff against committed output turns that into a failed build instead of a game whose
           # event stream dies after 30 seconds in production.
+          #
+          # Renders against tests/baseline-values.yaml, NOT the chart's values.yaml, so editing a
+          # default cannot fail this step — see the header of tests/render.sh. It also lints each
+          # fixture against the schema on the way past.
           bash charts/${CHART_NAME}/tests/render.sh --check
 
       - name: Schema rejects a bad values file
