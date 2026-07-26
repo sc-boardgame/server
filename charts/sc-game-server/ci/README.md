@@ -8,6 +8,11 @@ render, so CI can check the chart against committed golden output
 ([`../tests/golden/`](../tests/golden)). `ci/*-values.yaml` is the standard Helm chart-testing
 convention for exactly this, which is why they live here and are named this way.
 
+They are overlays on [`../tests/baseline-values.yaml`](../tests/baseline-values.yaml), **not** on
+the chart's own `values.yaml` — `../tests/render.sh` substitutes the baseline for it, so editing a
+real default never moves a golden. Keep deployment hostnames out of these files for the same
+reason: they are the values that keep changing, and a fixture is meant to hold still.
+
 ## How a game server is actually deployed
 
 The manager never writes or reads a values file. It builds the values **inline, in TypeScript**, as

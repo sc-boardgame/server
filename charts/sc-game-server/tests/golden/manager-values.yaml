@@ -163,7 +163,7 @@ spec:
             - name: SCBG_CORS_ALLOWED_ORIGINS
               # Gameplay is cross-origin by design (one shared ui-browser, one Route per game).
               # Omitted entirely when disabled, which is the server's "send no CORS headers" mode.
-              value: "https://game.starcraft.copjo.de,https://starcraft.copjo.de"
+              value: "https://play.apps.example.com,https://manager.apps.example.com"
           startupProbe:
             # The one that matters. Resuming a long game folds its whole journal at boot, after
             # Flyway validate; without a startup probe the liveness probe kills a slow resume in a

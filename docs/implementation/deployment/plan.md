@@ -179,6 +179,7 @@ server/charts/sc-game-server/
     no-route-values.yaml      # route.enabled=false, cors disabled, memory persistence
   tests/
     golden/                   # committed `helm template` output, diffed in CI
+    baseline-values.yaml      # frozen stand-in for values.yaml, so a default edit moves no golden
     render.sh                 # regenerate + diff
 ```
 

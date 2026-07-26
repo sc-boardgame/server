@@ -171,3 +171,24 @@ there and the schema rejects them. Always lint with one of the `ci/` files.
 After changing a template, regenerate the golden renders and read the diff before committing it.
 That diff is the review: it is the only place the load-bearing details above are visible as output
 rather than as intent.
+
+### Editing `values.yaml` does not fail CI
+
+Worth stating outright, because it used to. The golden renders are built from
+[`tests/baseline-values.yaml`](tests/baseline-values.yaml) — a frozen, generic stand-in — overlaid
+with the `ci/` fixtures; `render.sh` renders a copy of the chart whose `values.yaml` *is* that
+baseline, so the real defaults are not merely ignored, they are absent. Changing a default (a CORS
+origin, a registry) therefore moves no golden.
+
+That those defaults still **work** is checked where it belongs: `helm lint` renders the templates
+with the real `values.yaml` under each `ci/` file, so a default that is broken or missing fails,
+and one that is merely different does not.
+
+| File | What it is | Moves the goldens? |
+|---|---|---|
+| `values.yaml` | the chart's real defaults | **no** — `render.sh` never reads it |
+| `tests/baseline-values.yaml` | the frozen stand-in it renders against | yes |
+| `ci/*.yaml` | one fixture per scenario | yes |
+
+If a golden diff ever contradicts its fixture, regenerate — never hand-patch the golden. A golden
+edited into agreement with nothing is worse than no golden at all.
