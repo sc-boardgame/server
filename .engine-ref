@@ -63,4 +63,4 @@
 # Local `./gradlew compileTestJava`/`test` were run against this exact tree via the local ancestor-
 # walk path, which is what this pin asserts is true. Do not change this SHA as a side effect of an
 # unrelated change — that is its own reviewable act.
-e2628c9e36e660edd477ff41578ee5a15f717aea
+ec9a73c74c7822f3263909d735c053d4f0d92c73
