@@ -333,14 +333,17 @@ data: {"apiVersion":1,"seq":7,"event":{"@kind":"OrderPlaced","owner":"player1","
 
 Every rejection carries a `rule` component (a `RuleId` enum `name()`); see the
 [engine reference §4](../../rulesEngine/docs/api-reference.md#4-rejections-why-a-command-was-refused).
-The `Rejection` surface is 118 variants as of engine M11.6 (up from 96 at engine M10.1, itself up
-from 94 at engine M9 — two of the M10.1 additions were `BuildingLevelSkipped`
+The `Rejection` surface is 119 variants as of engine `e16f7ae` (up from 118 at M11.6, up from 96 at
+engine M10.1, itself up from 94 at engine M9 — two of the M10.1 additions were `BuildingLevelSkipped`
 (`{"track":...,"currentLevel":...,"attemptedLevel":...,"rule":...}`) and
 `InvalidTechRequiredUnitDestroyCost` (`{"requiredType":...,"requiredCount":...,"rule":...}`), both
 tied to `BuildUnit`'s new `destroys` field above). The 22 further M10.2–M11.6 additions (research,
-special orders, and every event-card family) encode/decode with no new codec code, same as every
-other `Rejection` — outbound is fully generic, so a new `Rejection` variant is only ever a count
-change here, never a code change.
+special orders, and every event-card family), plus `e16f7ae`'s own gap-fix addition,
+`UnitAlreadyMovedThisOrder` (`{"unit":...,"rule":...}` — `Command.MoveUnit`/`TransportUnit`/
+`UseRecall` named a unit already relocated once this Mobilize order, closing a transport-then-move
+chain that could otherwise bypass Air Support's Limited Orbital Defense), encode/decode with no new
+codec code, same as every other `Rejection` — outbound is fully generic, so a new `Rejection`
+variant is only ever a count change here, never a code change.
 
 ### Redaction boundary
 

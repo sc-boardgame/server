@@ -57,10 +57,11 @@ not-yet-executed, shape:
 
 This model is **implemented and exercised, both at the test level and the container level**: the
 full database-backed test suite runs and passes against real PostgreSQL 17 (the full suite is
-**253 tests, 253 passed, 0 skipped, 0 failed** as of Iteration 5's M10.2–M11.6 engine catch-up; it
-was 190/190/0 at P3's original writing — the growth is the codec/round-trip coverage for the 17
-new commands, the `IdCodec` PVector/PSet fix, and the `RevealOrder` re-shape, not new persistence
-work), and the container stack itself was built and run end to end — Compose bringing up Postgres
+**256 tests, 256 passed, 0 skipped, 0 failed** as of engine `e16f7ae`'s gap-fix catch-up; it was
+253/253/0 at Iteration 5's M10.2–M11.6 catch-up and 190/190/0 at P3's original writing — the latest
+growth is three `CommandCodecRoundTripTest` additions pinning `PlacePlanet.Attachment`'s renamed
+`existingPlanetPrintedSide` wire key, not new persistence work), and the container stack itself was
+built and run end to end — Compose bringing up Postgres
 plus the server, a real 40-command game driven over HTTP and durably recorded, and restart-resume
 via a real `docker compose restart` with a pinned `SCBG_GAME_ID` (epoch incremented, no duplicate
 rows) — see ch. 6's and ch. 9's "Known limits" for the narrower things that remain genuinely open.
@@ -115,4 +116,9 @@ one command registry grew from 26 to 65 entries (40 at M8, 48 at M9, 52 at M10.4
 no structural change (ch. 3, 8). M11 also introduced the first inbound `org.pcollections`-typed
 fields, which needed one small `IdCodec` addition (convert by raw type ahead of the generic
 `Collection` branch) rather than a structural one — see [ch. 3](03-serialization-codec.md). Later
-engine milestones (Brood War, variants) arrive the same way.
+engine milestones (Brood War, variants) arrive the same way — most recently a small, standalone,
+post-M11.6 gap-fix pass (engine `e16f7ae`) that absorbed with zero production changes: two roster
+additions (`RedactedEvent.WorkerMovedToUnavailablePool`, `Rejection.UnitAlreadyMovedThisOrder`) and
+a nested-record rename/re-semantics inside `PlacePlanet.Attachment` (`existingSide` →
+`existingPlanetPrintedSide`, compass direction → printed connector side) that the generic codec
+picked up for free — see [ch. 3](03-serialization-codec.md).

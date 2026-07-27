@@ -176,10 +176,12 @@ worth keeping precisely, not blurring into either "unproven" or "proven impossib
 
 ## Running the suite
 
-`./gradlew build` runs everything: **253 tests, 253 passed, 0 skipped, 0 failed** as of Iteration 5
-(it was 190/190/0/0 at persistence P3's original writing; the growth is the M10.2–M11.6 engine
-catch-up's codec/round-trip coverage — the 17-command registry extension, the `IdCodec`
-PVector/PSet fix, the `RevealOrder` re-shape — not new persistence work), including every
+`./gradlew build` runs everything: **256 tests, 256 passed, 0 skipped, 0 failed** as of engine
+`e16f7ae`'s gap-fix catch-up (253/253/0/0 at Iteration 5's M10.2–M11.6 catch-up; 190/190/0/0 at
+persistence P3's original writing; the latest growth is three `CommandCodecRoundTripTest`
+additions pinning the renamed `PlacePlanet.Attachment.existingPlanetPrintedSide` wire key — the
+17-command registry extension, the `IdCodec` PVector/PSet fix, the `RevealOrder` re-shape all
+predate it — not new persistence work), including every
 database-backed class in the section above, against real PostgreSQL 17. Concurrency- and
 timing-sensitive tests (the `GameHost*`, SSE, and file-durability suites) were each re-run several
 times during development to rule out flakiness. HTTP/SSE tests bind an ephemeral port (`start(0,
