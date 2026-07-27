@@ -142,10 +142,11 @@ type-checked then threw at the canonical-constructor call — an HTTP 500, not a
 [`docs/design/08-engine-coupling-and-drift.md`](docs/design/08-engine-coupling-and-drift.md) and
 [`docs/design/03-serialization-codec.md`](docs/design/03-serialization-codec.md).
 
-**`rulesEngine`'s `ci/gitea-mirror` branch is stuck at `d41ff8f`**, well behind the `bf6039b` this
-server now pins — a Gitea CI build will fail its sibling-checkout step until someone pushes the
-engine's current head to that branch (see the long comment in `.engine-ref`). Local builds
-(`./gradlew build`/`run`) are unaffected; this is a CI-only gap, open and not yet fixed.
+**Update (2026-07-27):** An earlier claim that `rulesEngine`'s `ci/gitea-mirror` was stuck at
+`d41ff8f` and would break CI was FALSE — it was measured against the stale GitHub branch, not the
+actual Gitea mirror. Verified directly against Gitea: the mirror is up-to-date, the pinned SHA
+`e2628c9e36e660edd477ff41578ee5a15f717aea` exists on Gitea, and CI is not broken. See the
+correction in `.engine-ref`.
 
 Other open, documented, isolated follow-ups: spectator viewpoint needs an engine public-redaction
 addition; `ViewHandler`/`SseChannel` aren't `GameHostRegistry`-aware after `/admin/bootstrap`

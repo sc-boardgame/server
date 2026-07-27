@@ -45,9 +45,10 @@ failed**. The container stack
 `docker-compose.yml`, see "Run with Docker" below) has been built and driven end to end, including a
 real restart-resume with a pinned `SCBG_GAME_ID`.
 
-**Known CI gap:** `rulesEngine`'s `ci/gitea-mirror` branch is still at `d41ff8f`, well behind the
-`bf6039b` this server now pins — a Gitea CI build will fail its sibling-checkout step until someone
-pushes the engine's current head to that branch. Local builds are unaffected. See `.engine-ref`.
+**Update (2026-07-27):** An earlier claim that `rulesEngine`'s `ci/gitea-mirror` was stuck and would
+break CI was FALSE — it was measured against the stale GitHub branch, not the actual Gitea mirror.
+The mirror is up-to-date and the pinned SHA exists on Gitea. Local and CI builds both work. See
+`.engine-ref` for the correction.
 
 Requires a **Java 24 JDK** and the `rulesEngine` sibling checkout (the Gradle composite build
 finds it by walking up ancestor directories — no separate engine build step).
