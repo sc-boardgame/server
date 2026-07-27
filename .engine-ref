@@ -55,4 +55,4 @@
 # compileTestJava`/`test` were run against this exact tree via the local ancestor-walk path (no
 # Gitea involved), which is what this pin is asserting is true. Do not "fix" this by pushing to
 # the mirror as a side effect of an unrelated change — that push is its own reviewable act.
-a2c070dcbd6f80ac108284f117f198a13c6a8bc9
+e2628c9e36e660edd477ff41578ee5a15f717aea
