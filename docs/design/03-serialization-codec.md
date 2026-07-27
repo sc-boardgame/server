@@ -12,8 +12,8 @@ failure, not a runtime surprise.**
 ## The two halves
 
 - **Outbound (engine → JSON) is generic.** One reflection-driven serializer walks record components,
-  sealed subtypes, enums, collections, `Optional`, and ids. It covers every `RedactedEvent` (115),
-  `PlayerView`, and `Rejection` (118) with no per-variant code — the same approach and rationale the
+  sealed subtypes, enums, collections, `Optional`, and ids. It covers every `RedactedEvent` (116),
+  `PlayerView`, and `Rejection` (119) with no per-variant code — the same approach and rationale the
   engine already committed to for its `CatalogExporter`. Persistence P2 gave it a second caller: raw
   `Event`, not just `RedactedEvent` — see "The redaction boundary" below.
 - **Inbound (JSON → `Command`) is a strict, hand-kept registry.** Deserialization can't be
@@ -25,14 +25,19 @@ failure, not a runtime surprise.**
   `java.util.List`/`Set` and so type-check against the generic path without actually constructing
   correctly there; see "PCollections-typed fields" below.
 
-> **Counts drift every engine milestone.** The numbers here (65 commands / 115 redacted events / 118
-> rejections) are as of engine **M11.6 (event-card effects) complete** — they grew from 26/54/52 at
-> S2's original writing, to 40/70/80 when combat (M8) landed during the server's construction
+> **Counts drift every engine milestone.** The numbers here (65 commands / 116 redacted events / 119
+> rejections) are as of engine **`e16f7ae`**, a post-M11.6 gap-fix catch-up — they grew from 26/54/52
+> at S2's original writing, to 40/70/80 when combat (M8) landed during the server's construction
 > (absorbed with a 14-line registry extension, see [ch. 8](08-engine-coupling-and-drift.md)), to
-> 48/83/94 at M9 (combat abilities), to 48/83/96 at M10.1 (`BuildUnit`'s destroy-cost field), and to
+> 48/83/94 at M9 (combat abilities), to 48/83/96 at M10.1 (`BuildUnit`'s destroy-cost field), to
 > 65/115/118 across M10.2–M11.6 (research/special orders + event-card effects — 17 new command
-> variants in one prerequisite pass, see [ch. 8](08-engine-coupling-and-drift.md)). Always trust
-> `getPermittedSubclasses()` (what the contract test asserts), never a hardcoded number.
+> variants in one prerequisite pass, see [ch. 8](08-engine-coupling-and-drift.md)), and to 65/116/119
+> at `e16f7ae` (`RedactedEvent.WorkerMovedToUnavailablePool` and `Rejection
+> .UnitAlreadyMovedThisOrder` — the command count is unchanged, but `PlacePlanet.Attachment`'s
+> `existingSide` component was renamed to `existingPlanetPrintedSide` and its meaning changed from a
+> compass direction to a printed connector side; the generic reflection-driven codec absorbed the
+> rename with no production change, see `CommandCodecRoundTripTest`'s explicit wire-key pin). Always
+> trust `getPermittedSubclasses()` (what the contract test asserts), never a hardcoded number.
 
 ## Why reflection, verified against `getRecordComponents()`
 
@@ -150,11 +155,12 @@ coverage logic in; the raw-`Event` arm has its own bite-proof
 unserializable shape rather than a dropped variant, since the shape-walk (unlike the registry
 compare) can't be bitten by simply removing something from a set. **This is what makes engine M8
 combat (new commands/events) a compile/test failure in one file rather than a silent runtime gap.**
-The measured counts are asserted at runtime: `Command` = 65, `RedactedEvent` = 115, `Rejection` = 118
-(as of engine M11.6; up from 40/70/80 at engine M8, 48/83/94 at engine M9, 48/83/96 at engine M10.1);
-raw `Event` = **115**, shipped *before* `PostgresJournal` ever encoded one, and found no gap on its
-first run (identical to `RedactedEvent`'s count today — an observation about the current engine, not
-a structural guarantee, so the two arms are asserted independently rather than one being derived from
+The measured counts are asserted at runtime: `Command` = 65, `RedactedEvent` = 116, `Rejection` = 119
+(as of engine `e16f7ae`; up from 40/70/80 at engine M8, 48/83/94 at engine M9, 48/83/96 at engine
+M10.1, 65/115/118 at M11.6); raw `Event` = **116**, shipped *before* `PostgresJournal` ever encoded
+one, and found no gap on its first run (identical to `RedactedEvent`'s count today — an observation
+about the current engine, not a structural guarantee, so the two arms are asserted independently
+rather than one being derived from
 the other).
 
 ## The redaction boundary

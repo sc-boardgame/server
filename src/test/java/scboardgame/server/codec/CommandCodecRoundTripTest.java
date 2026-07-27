@@ -391,6 +391,55 @@ class CommandCodecRoundTripTest {
         assertEquals(command, CommandCodec.decode(json), "the zero-component resolution must round-trip unchanged");
     }
 
+    /**
+     * Engine commit {@code b7d2bc8} ("PlacePlanet.Attachment's existing-planet side now printed,
+     * not compass") renamed {@code Attachment}'s middle component {@code existingSide} → {@code
+     * existingPlanetPrintedSide}. The codec is generic over record components (reflection-driven,
+     * architecture.md §4.2), so it needed no production change to pick the new name up — but that
+     * also means nothing previously pinned the wire shape by name, and a client still building the
+     * pre-rename key (as {@code ui-console}'s manual composer did until it was fixed alongside
+     * this) would round-trip through nothing: the field would simply never reach the server. This
+     * pins the wire key by name so the next rename is caught here instead of by a 400 in the field.
+     */
+    @Test
+    void placePlanetAttachmentEncodesTheRenamedExistingPlanetPrintedSideKey() {
+        Command command = new Command.PlacePlanet(PLAYER, PLANET,
+                Optional.of(new Command.PlacePlanet.Attachment(new PlanetId("Umoja"), Side.NORTH, Side.SOUTH)));
+        ObjectNode json = CommandCodec.encode(command);
+        ObjectNode attachment = (ObjectNode) json.get("attachment");
+        assertTrue(attachment.has("existingPlanetPrintedSide"),
+                "the wire key must be the renamed existingPlanetPrintedSide");
+        assertEquals("NORTH", attachment.get("existingPlanetPrintedSide").textValue());
+        assertTrue(!attachment.has("existingSide"), "the pre-rename existingSide key must not appear on the wire");
+    }
+
+    /** Same shape as above, exercised through {@code decode} — the direction a real client uses. */
+    @Test
+    void placePlanetAttachmentDecodesTheRenamedExistingPlanetPrintedSideKey() {
+        Command decoded = CommandCodec.decode(
+                "{\"@type\":\"PlacePlanet\",\"player\":\"player1\",\"planet\":\"Chau Sara\","
+                        + "\"attachment\":{\"existingPlanet\":\"Umoja\",\"existingPlanetPrintedSide\":\"NORTH\","
+                        + "\"newPlanetPrintedSide\":\"SOUTH\"}}");
+        assertEquals(
+                new Command.PlacePlanet(PLAYER, PLANET,
+                        Optional.of(new Command.PlacePlanet.Attachment(new PlanetId("Umoja"), Side.NORTH, Side.SOUTH))),
+                decoded);
+    }
+
+    /**
+     * The strict codec's other half of the same story: a client still sending the pre-rename
+     * {@code existingSide} key — exactly what {@code ui-console}'s composer built before its own
+     * catch-up — is refused outright (missing required {@code existingPlanetPrintedSide}, plus an
+     * unrecognized extra field), never silently accepted with a null/derived side.
+     */
+    @Test
+    void placePlanetAttachmentWithThePreRenameExistingSideKeyIsRejected() {
+        assertThrows(DecodeError.class, () -> CommandCodec.decode(
+                "{\"@type\":\"PlacePlanet\",\"player\":\"player1\",\"planet\":\"Chau Sara\","
+                        + "\"attachment\":{\"existingPlanet\":\"Umoja\",\"existingSide\":\"NORTH\","
+                        + "\"newPlanetPrintedSide\":\"SOUTH\"}}"));
+    }
+
     @Test
     void unknownTypeIsRejected() {
         assertThrows(DecodeError.class, () -> CommandCodec.decode("{\"@type\":\"NoSuchCommand\",\"player\":\"p\"}"));

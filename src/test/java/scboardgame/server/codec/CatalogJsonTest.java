@@ -23,8 +23,8 @@ class CatalogJsonTest {
         String json = CatalogJson.toJson(catalog);
         JsonNode root = assertDoesNotThrow(() -> OutboundJson.mapper().readTree(json));
         assertEquals(CatalogExporter.CATALOG_SCHEMA_VERSION, root.get("schemaVersion").intValue());
-        assertEquals(31, root.get("schemaVersion").intValue(), "engine catalog schema version is 31");
-        assertEquals(31, CatalogJson.SCHEMA_VERSION);
+        assertEquals(33, root.get("schemaVersion").intValue(), "engine catalog schema version is 33");
+        assertEquals(33, CatalogJson.SCHEMA_VERSION);
     }
 
     @Test
