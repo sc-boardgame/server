@@ -138,7 +138,7 @@ reserved for the SSE stream, where each delivery travels alone):
 ```
 
 **`GET /api/catalog`** — the engine's `CatalogExporter.toJson` output verbatim, including
-`"schemaVersion": 31`. **`GET /api/health`** — `{ "apiVersion": 1, "status": "ok" }`.
+`"schemaVersion": 34`. **`GET /api/health`** — `{ "apiVersion": 1, "status": "ok" }`.
 
 > **`GET /api/legal-commands` payload size (engine M11).** `LegalCommandGenerator.
 > legalPlayEventCards` crosses every held revealed card against every candidate

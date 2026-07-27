@@ -52,7 +52,7 @@ than relying on bean introspection.
 ## The wire schema
 
 - **Envelope + version.** Payloads carry `"apiVersion": 1`. The catalog carries its own
-  `"schemaVersion"` (engine `CATALOG_SCHEMA_VERSION`, currently 31).
+  `"schemaVersion"` (engine `CATALOG_SCHEMA_VERSION`, currently 34).
 - **Discriminators are `@`-prefixed.** Inbound commands use `@type`; every other sealed union
   (outbound events, rejections, nested unions like `Upgrade`/`ResourceCardId`) uses `@kind`. The `@`
   prefix is deliberate and **collision-proof**: real engine records have components literally named
