@@ -12,21 +12,32 @@ failure, not a runtime surprise.**
 ## The two halves
 
 - **Outbound (engine → JSON) is generic.** One reflection-driven serializer walks record components,
-  sealed subtypes, enums, collections, `Optional`, and ids. It covers every `RedactedEvent` (70),
-  `PlayerView`, and `Rejection` (80) with no per-variant code — the same approach and rationale the
+  sealed subtypes, enums, collections, `Optional`, and ids. It covers every `RedactedEvent` (116),
+  `PlayerView`, and `Rejection` (119) with no per-variant code — the same approach and rationale the
   engine already committed to for its `CatalogExporter`. Persistence P2 gave it a second caller: raw
   `Event`, not just `RedactedEvent` — see "The redaction boundary" below.
 - **Inbound (JSON → `Command`) is a strict, hand-kept registry.** Deserialization can't be
   generic-for-free: the codec must pick the right sealed `Command` record for a `@type` and
-  reconstruct each field to its typed id/enum. There is exactly **one** file enumerating the 40
+  reconstruct each field to its typed id/enum. There is exactly **one** file enumerating the 65
   command variants, and a contract test fails the build the moment the engine adds one the registry
-  misses.
+  misses. As of engine M11 it also converts two container kinds by raw type ahead of the generic
+  `Collection` branch — `org.pcollections` `PVector`/`PSet` — because those types extend
+  `java.util.List`/`Set` and so type-check against the generic path without actually constructing
+  correctly there; see "PCollections-typed fields" below.
 
-> **Counts drift every engine milestone.** The numbers here (40 commands / 70 redacted events / 80
-> rejections) are as of engine **M8 (combat) complete** — they grew from 26/54/52 when combat landed
-> during the server's construction, absorbed with a 14-line registry extension (see
-> [ch. 8](08-engine-coupling-and-drift.md)). Always trust `getPermittedSubclasses()` (what the
-> contract test asserts), never a hardcoded number.
+> **Counts drift every engine milestone.** The numbers here (65 commands / 116 redacted events / 119
+> rejections) are as of engine **`e16f7ae`**, a post-M11.6 gap-fix catch-up — they grew from 26/54/52
+> at S2's original writing, to 40/70/80 when combat (M8) landed during the server's construction
+> (absorbed with a 14-line registry extension, see [ch. 8](08-engine-coupling-and-drift.md)), to
+> 48/83/94 at M9 (combat abilities), to 48/83/96 at M10.1 (`BuildUnit`'s destroy-cost field), to
+> 65/115/118 across M10.2–M11.6 (research/special orders + event-card effects — 17 new command
+> variants in one prerequisite pass, see [ch. 8](08-engine-coupling-and-drift.md)), and to 65/116/119
+> at `e16f7ae` (`RedactedEvent.WorkerMovedToUnavailablePool` and `Rejection
+> .UnitAlreadyMovedThisOrder` — the command count is unchanged, but `PlacePlanet.Attachment`'s
+> `existingSide` component was renamed to `existingPlanetPrintedSide` and its meaning changed from a
+> compass direction to a printed connector side; the generic reflection-driven codec absorbed the
+> rename with no production change, see `CommandCodecRoundTripTest`'s explicit wire-key pin). Always
+> trust `getPermittedSubclasses()` (what the contract test asserts), never a hardcoded number.
 
 ## Why reflection, verified against `getRecordComponents()`
 
@@ -41,7 +52,7 @@ than relying on bean introspection.
 ## The wire schema
 
 - **Envelope + version.** Payloads carry `"apiVersion": 1`. The catalog carries its own
-  `"schemaVersion"` (engine `CATALOG_SCHEMA_VERSION`, currently 16).
+  `"schemaVersion"` (engine `CATALOG_SCHEMA_VERSION`, currently 31).
 - **Discriminators are `@`-prefixed.** Inbound commands use `@type`; every other sealed union
   (outbound events, rejections, nested unions like `Upgrade`/`ResourceCardId`) uses `@kind`. The `@`
   prefix is deliberate and **collision-proof**: real engine records have components literally named
@@ -70,6 +81,33 @@ Matching the catalog dump's convention so the catalog and the live feed agree:
 `IdCodec.decode(Type, JsonNode)` is also the strict generic reconstructor every inbound field flows
 through (recursing into nested payload records like `Attachment` and the sealed `Upgrade`).
 
+### PCollections-typed fields (engine M11)
+
+Every inbound `Collection`-typed field up to engine M10.1 was a plain `java.util.List`/`Set`. Engine
+M11 introduces the first inbound fields typed as `org.pcollections.PVector`/`PSet`
+(`Command.PlayEventCard.cards`, `Command.UseSpecializedStrategy.cards`, `EventCardResolution.
+GainTransportsChoice.routes`, `EventCardResolution.DepleteAreasChoice.areas`, `EventCardResolution.
+RelocateUnitsChoice.units`). Because `PVector extends List` and `PSet extends Set`, the generic
+`Collection` branch in `IdCodec.decodeParameterized` type-checks against them — and then fails at the
+canonical-constructor call (`IllegalArgumentException: argument type mismatch`, an HTTP **500**, not
+the 400 a malformed request should produce), because a plain `ArrayList`/`LinkedHashSet` isn't
+assignable to a `PVector`/`PSet`-typed constructor parameter. The fix converts by raw type
+(`TreePVector.from(items)` / `HashTreePSet.from(items)`) before the plain-`java.util` fallback.
+
+### Nested unions two levels deep (engine M11)
+
+`EventCardResolution` (13 permitted record subtypes, tagged `@kind` like any other nested sealed
+union) needs no special-case code: `IdCodec.decodeSealed` already drives off
+`getPermittedSubclasses()`. Two shapes are worth calling out because they are the ones most likely
+to break a hand-written decoder rather than the generic one:
+- **`GainConquestPointChoice()`** — a zero-component record. `decodeRecordObject`'s allowed-field set
+  is just the discriminator, and the constructor-args array is empty; nothing here assumes at least
+  one component.
+- **`PurchaseBuildingOrModuleChoice`** nests `Command.PurchaseBuildingOrModule.Upgrade` — the same
+  sealed `Upgrade` union already reconstructed inside `Command.PurchaseBuildingOrModule` itself, now
+  appearing a second place, one level further from the top-level `@type` envelope. It decodes
+  identically both times; `IdCodec` has no notion of "how deep" it is recursing.
+
 ## The classes
 
 - **`IdCodec`** — `encode(Object) → JsonNode`, `decode(Type, JsonNode) → Object`. Ship-first; everything
@@ -78,7 +116,7 @@ through (recursing into nested payload records like `Attachment` and the sealed 
   and the envelopes `eventEnvelope(long seq, RedactedEvent)` (`{apiVersion, seq, event}`),
   `viewEnvelope(PlayerView)` / `viewEnvelope(long seq, PlayerView)` (`{apiVersion[, seq], view}`),
   `rejectionEnvelope(Rejection)` (`{apiVersion, rejection}`), and `bootstrapRequiredEnvelope(long)`.
-- **`CommandCodec`** — `TYPE_KEY = "@type"`; a hand-maintained 40-entry `REGISTRY`;
+- **`CommandCodec`** — `TYPE_KEY = "@type"`; a hand-maintained 65-entry `REGISTRY`;
   `decode(String|JsonNode) → Command` (strict), `encode(Command) → ObjectNode` /
   `encodeToString(Command)` (symmetric, used by round-trip tests and `GET /legal-commands`),
   `registeredTypes()`.
@@ -117,11 +155,13 @@ coverage logic in; the raw-`Event` arm has its own bite-proof
 unserializable shape rather than a dropped variant, since the shape-walk (unlike the registry
 compare) can't be bitten by simply removing something from a set. **This is what makes engine M8
 combat (new commands/events) a compile/test failure in one file rather than a silent runtime gap.**
-The measured counts are asserted at runtime: `Command` = 48, `RedactedEvent` = 83, `Rejection` = 96
-(as of engine M10.1; up from 40/70/80 at engine M8, 48/83/94 at engine M9); raw `Event` = **83**,
-shipped *before* `PostgresJournal` ever encoded one, and found no gap on its first run (identical to
-`RedactedEvent`'s count today — an observation about the current engine, not a structural guarantee,
-so the two arms are asserted independently rather than one being derived from the other).
+The measured counts are asserted at runtime: `Command` = 65, `RedactedEvent` = 116, `Rejection` = 119
+(as of engine `e16f7ae`; up from 40/70/80 at engine M8, 48/83/94 at engine M9, 48/83/96 at engine
+M10.1, 65/115/118 at M11.6); raw `Event` = **116**, shipped *before* `PostgresJournal` ever encoded
+one, and found no gap on its first run (identical to `RedactedEvent`'s count today — an observation
+about the current engine, not a structural guarantee, so the two arms are asserted independently
+rather than one being derived from
+the other).
 
 ## The redaction boundary
 
@@ -144,3 +184,15 @@ separate, deliberately un-redacted permanent record that this server writes but 
 (ch. 6 has the full schema and hierarchy). The drift alarm above covers this caller too, so a future
 `Event` variant `OutboundJson` can't encode fails the build here, not mid-game inside
 `PostgresJournal.append`.
+
+**A third un-redacted caller arrived with bug reporting (ch. 4).** `bugreport.ReportContext` hands
+`OutboundJson.encode` both a raw `GameState` (from `GameHost.currentState()`, the accessor whose own
+Javadoc says it sits outside the redaction boundary) and every raw `Event` off the journal, and
+`IssueAssembler` puts the result into a GitHub issue. This is the same category as the archive above,
+not a hole in the guarantee: the destination is a maintainer's tracker chosen by whoever set
+`SC_BUGREPORT_GITHUB_REPO`, never a seat, and no `/api` response carries any of it. It is a
+*deliberate* inversion — a report limited to the reporter's own redacted slice usually cannot
+diagnose the bug it is about, since that slice is the half already known to be wrong — and the
+assembled issue opens with a warning saying so in as many words. Unlike the archive, this caller must
+never fail the request, so it catches `OutboundJson`'s drift alarm and records the failure *in the
+issue* rather than turning the one report about a novel engine shape into a 500.

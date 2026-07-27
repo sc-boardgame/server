@@ -16,7 +16,9 @@ decision 5, verified by `MemoryModeUnchangedTest`).
 **Read this before trusting anything below.** This chapter documents the PostgreSQL backend in the
 same declarative voice as the file backend it sits beside, and both now rest on comparable
 evidence: every database-backed test **runs and passes** against a real `postgres:17-alpine`
-Testcontainers instance (190 tests, 190 passed, 0 skipped — ch. 10), and the container stack
+Testcontainers instance (part of the full suite's 253 tests, 253 passed, 0 skipped, 0 failed as of
+Iteration 5 — 190/190/0 at P3's original writing, the growth since is engine-catch-up codec
+coverage, not new persistence work; ch. 10), and the container stack
 (`Dockerfile`, `docker-compose.yml`) was built and driven end to end, including a real restart with
 a pinned `SCBG_GAME_ID`. That closes most of the gap between "written correctly" and "proven," but
 not all of it — see "The Critical defect found by review, and how it was closed" below for the one
@@ -426,7 +428,8 @@ exactly 1) **runs and passes**, against a real `postgres:17-alpine` container, a
 database-backed test (`PostgresJournalTest`, `PostgresJournalIdempotencyTest`,
 `PostgresJournalFencingTest`, `AppendAtomicityTest`, `EventPersistenceTest`, `EventSeqAlignmentTest`,
 `GameRegistryLeaseTest`, `CompletionDetectionTest`, `GameHostConcurrencyTest[POSTGRES]`,
-`MigrationTest`, `SchemaConstraintTest` — 190 tests, 190 passed, 0 skipped; ch. 10).
+`MigrationTest`, `SchemaConstraintTest` — part of the full suite's 253 tests, 253 passed, 0
+skipped, 0 failed as of Iteration 5 (190/190/0 at P3's original writing); ch. 10).
 
 The story is proven a second, independent way, at the container level rather than the JUnit level:
 a real `docker compose restart server` with `SCBG_GAME_ID` pinned resumed the same game — `epoch`

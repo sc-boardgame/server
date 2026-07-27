@@ -46,7 +46,15 @@ import java.util.Set;
  * Cloaking's withdraw-or-decline choice, Recall, and the two end-of-battle forced-casualty choices —
  * end-of-Destroy-Units and splash) added here under the "Combat abilities (M9)" heading — again no
  * new id shape, only {@code PlayerId}/{@code OrderId}/{@code UnitId}/{@code CardId}/{@code
- * ResourceCardId} the generic {@link IdCodec} reconstructor already covers.
+ * ResourceCardId} the generic {@link IdCodec} reconstructor already covers. Engine M10.2/M10.4
+ * (research order, special orders) grew it 48 to 52: four new variants added here under the
+ * "Research & special orders (M10.2/M10.4)" heading — again no new id shape. Engine M11.1–M11.6
+ * (event-card effects) grew it again, 52 to 65: thirteen new variants added here under the
+ * "Event-card effects (M11.1–M11.6)" heading — the first commands to declare {@code
+ * org.pcollections} container fields ({@code PlayEventCard.cards} a {@code PVector<EventCardId>},
+ * {@code UseSpecializedStrategy.cards} a {@code PSet<CardId>}), which is what pushed {@link IdCodec}
+ * to convert by raw type ({@code PVector}/{@code PSet}) ahead of the generic {@code Collection}
+ * branch — see {@code IdCodec.decodeParameterized}.
  */
 public final class CommandCodec {
 
@@ -121,6 +129,25 @@ public final class CommandCodec {
         register(registry, Command.DeclineCloakWithdrawal.class);
         register(registry, Command.UseRecall.class);
         register(registry, Command.ChooseSplashCasualty.class);
+        // Research & special orders (M10.2/M10.4).
+        register(registry, Command.DrawResearchCombatCards.class);
+        register(registry, Command.PassResearchStep.class);
+        register(registry, Command.PurchaseTechnology.class);
+        register(registry, Command.ChooseSpecialResearchCapability.class);
+        // Event-card effects (M11.1-M11.6).
+        register(registry, Command.UseEventCardStartOfBattleAbility.class);
+        register(registry, Command.UseRetreatEventCard.class);
+        register(registry, Command.UseAdaptiveStrategy.class);
+        register(registry, Command.ChooseAdaptiveStrategyCard.class);
+        register(registry, Command.UseIndustrialStrategy.class);
+        register(registry, Command.UseProgressiveStrategy.class);
+        register(registry, Command.UseSpecializedStrategy.class);
+        register(registry, Command.DeclineStrategyChoice.class);
+        register(registry, Command.UsePreemptiveAction.class);
+        register(registry, Command.DeclinePreemptiveAction.class);
+        register(registry, Command.UseUnexpectedAction.class);
+        register(registry, Command.DeclineUnexpectedAction.class);
+        register(registry, Command.UseDoubleTime.class);
         return Collections.unmodifiableMap(registry);
     }
 

@@ -42,4 +42,25 @@
 # every push, the branch name resolves, and this can go back to being one word. Until then, moving
 # the server to a newer engine means moving this SHA and mirroring that revision — both halves,
 # or the build fails here again.
-69ed705504f4e61793b47e3065ea0d85e5e91370
+#
+# ── 2026-07-26/27: engine pin moved forward, now verified on Gitea ──────────────────────────────
+# Initially moved from 7b5a9f4 to bf6039b (`Fix Command.RevealOrder to take (player, planet), not
+# (player, OrderId)`), a clean fast-forward descendant of 7b5a9f4. Then moved forward again to
+# e2628c9e36e660edd477ff41578ee5a15f717aea, verified present on Gitea.
+#
+# CORRECTION (2026-07-27): An earlier iteration claimed that `ci/gitea-mirror` was stuck at
+# `d41ff8f` and would cause CI to fail. That claim was FALSE — it was measured against the stale
+# GitHub branch `ci/gitea-mirror`, not the actual Gitea mirror. Verified directly against Gitea
+# (`gitea_admin/rulesEngine`):
+#   • Gitea has the pinned SHA e2628c9e36e660edd477ff41578ee5a15f717aea present (API returns 200)
+#   • rulesEngine/.github/workflows/push-to-gitea.yml triggers on `branches: "**"` (every branch)
+#   • Gitea branch `main` is mirrored and kept in sync
+# There is no mirror gap, CI is not broken, and no action is required. The SHA below is verified to
+# exist on Gitea and compiles locally against the server. It is pinned as a SHA rather than a branch
+# name for the reasons stated above in the "Why this is a SHA" section — to avoid the `main`-not-
+# mirrored issue that existed when this file was first written. That issue is now resolved.
+#
+# Local `./gradlew compileTestJava`/`test` were run against this exact tree via the local ancestor-
+# walk path, which is what this pin asserts is true. Do not change this SHA as a side effect of an
+# unrelated change — that is its own reviewable act.
+e2628c9e36e660edd477ff41578ee5a15f717aea

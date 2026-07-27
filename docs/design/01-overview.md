@@ -56,8 +56,12 @@ not-yet-executed, shape:
   with no manager at all.
 
 This model is **implemented and exercised, both at the test level and the container level**: the
-full database-backed test suite runs and passes against real PostgreSQL 17 (190 tests, 190 passed, 0
-skipped), and the container stack itself was built and run end to end — Compose bringing up Postgres
+full database-backed test suite runs and passes against real PostgreSQL 17 (the full suite is
+**256 tests, 256 passed, 0 skipped, 0 failed** as of engine `e16f7ae`'s gap-fix catch-up; it was
+253/253/0 at Iteration 5's M10.2–M11.6 catch-up and 190/190/0 at P3's original writing — the latest
+growth is three `CommandCodecRoundTripTest` additions pinning `PlacePlanet.Attachment`'s renamed
+`existingPlanetPrintedSide` wire key, not new persistence work), and the container stack itself was
+built and run end to end — Compose bringing up Postgres
 plus the server, a real 40-command game driven over HTTP and durably recorded, and restart-resume
 via a real `docker compose restart` with a pinned `SCBG_GAME_ID` (epoch incremented, no duplicate
 rows) — see ch. 6's and ch. 9's "Known limits" for the narrower things that remain genuinely open.
@@ -102,11 +106,19 @@ re-implements legality, and never re-implements "what is public." It forwards re
 server's job is to *transport* them, not understand them. This is what lets the engine keep churning
 through its milestones without breaking the server — see [ch. 8](08-engine-coupling-and-drift.md).
 
-## Combat (engine state today)
+## Combat, research, and event cards (engine state today)
 
-Engine **M8 (combat) is complete** — real battles (skirmish pairing, support assignment, combat-card
-placement, retreat, resolution) landed during the server's construction. The server models none of the
-combat rules itself — it relays whatever the engine emits — so absorbing M8 was exactly the codec
-extension the design predicted: the drift alarm flagged the new battle commands/events, and the one
-command registry grew by 14 entries with no structural change (ch. 3, 8). Later engine milestones
-(Brood War, variants) arrive the same way.
+Engine **M11.6 is complete** — combat (M8), combat abilities (M9), research/special orders (M10),
+and event-card effects (M11) all landed during the server's construction. The server models none of
+these rules itself — it relays whatever the engine emits — so absorbing each milestone was exactly
+the codec extension the design predicted: the drift alarm flagged every new command/event, and the
+one command registry grew from 26 to 65 entries (40 at M8, 48 at M9, 52 at M10.4, 65 at M11.6) with
+no structural change (ch. 3, 8). M11 also introduced the first inbound `org.pcollections`-typed
+fields, which needed one small `IdCodec` addition (convert by raw type ahead of the generic
+`Collection` branch) rather than a structural one — see [ch. 3](03-serialization-codec.md). Later
+engine milestones (Brood War, variants) arrive the same way — most recently a small, standalone,
+post-M11.6 gap-fix pass (engine `e16f7ae`) that absorbed with zero production changes: two roster
+additions (`RedactedEvent.WorkerMovedToUnavailablePool`, `Rejection.UnitAlreadyMovedThisOrder`) and
+a nested-record rename/re-semantics inside `PlacePlanet.Attachment` (`existingSide` →
+`existingPlanetPrintedSide`, compass direction → printed connector side) that the generic codec
+picked up for free — see [ch. 3](03-serialization-codec.md).

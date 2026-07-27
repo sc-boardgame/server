@@ -70,11 +70,26 @@ is *flat* (`apiVersion` at top level); the SSE frame nests `apiVersion`/`seq`/`e
 | `GET /api/catalog` | public | Static rules catalog JSON | `CatalogExporter.toJson` verbatim (carries `"schemaVersion"`; cacheable) |
 | `GET /api/meta` | public | Game id, seats, ruleset (never a token) | `{"apiVersion":1,"gameId":"<uuid>","players":["<leader>",...],"ruleset":{"broodWar":<bool>,"variants":[...]}}` |
 | `GET /api/health` | public | Liveness | `{"apiVersion":1,"status":"ok"}` |
+| `GET /api/bug-report/config` | public | Whether bug reporting is configured, and the client's size budget | `{"apiVersion":1,"enabled":<bool>,"maxTextChars":8000,"maxRequestBytes":131072}` |
 
 - `phase` ∈ `{SETUP, PLANNING, EXECUTION, REGROUPING, GAME_OVER}`; `currentPlayer` is a leader string or `null`.
 - `GET /api/legal-commands` is a passthrough of `Engine.legalCommands` — each element is a fully-formed,
   ready-to-POST command object (offers one canonical payment per build/purchase candidate, not the
   whole payment space).
+  > **Payload-size caveat (engine M11, `PlayEventCard`).** `LegalCommandGenerator.
+  > legalPlayEventCards` crosses every held revealed card against every candidate
+  > `EventCardResolution`, and every 2-card pair against the cross product of both cards' own
+  > candidates. `relocateUnitsChoices` alone enumerates every subset up to `maxUnits` of one source
+  > area's units times every friendly-or-empty area in the galaxy; `gainUnitsChoices` enumerates
+  > every printed OR-branch times every friendly-or-empty area. With 12 planets of 2–4 areas each, a
+  > mid-game board plausibly yields **thousands** of `PlayEventCard` entries in a single response.
+  > This is mechanically fine for the codec (it's the same generic outbound encoder as everything
+  > else) but is a real UI/payload-size concern for a console that lists every entry — see
+  > [design ch. 4](design/04-http-api.md) and [ch. 3 §PCollections-typed fields](design/03-serialization-codec.md)
+  > for the encoding, and doc 03 §7 of the console iteration-5 plan for the client-side mitigation. If
+  > it proves too large in practice, the fix is an engine/server carve-out (a candidate cap, or
+  > treating resolutions as client-composed like the five construction commands' `payment` already
+  > is), not something a console should paper over.
 - `GET /api/view`'s `seq` is read **atomically** with the view, so it is the exact point to resume the
   SSE feed from.
 
@@ -91,6 +106,15 @@ is *flat* (`apiVersion` at top level); the SSE frame nests `apiVersion`/`seq`/`e
 - **Resume:** `{"resumeJournalFile":"<path>"[,"resumeSnapshotFile":"<path>"]}` (players/ruleset/seed come from the journal header).
 
 A bad body → `400`; a missing/invalid `X-Admin-Token` → `401` `{"apiVersion":1,"error":"missing or invalid X-Admin-Token"}`.
+
+### Bug reporting
+
+| Method & path | Auth | Request body | Success | Errors |
+|---|---|---|---|---|
+| `POST /api/bug-report` | public (a Bearer token, if sent, attributes the report to a seat) | `{"text":"<freetext>","client":{...},"eventLog":["line",...]}` | `201` `{"apiVersion":1,"url":"https://github.com/<owner>/<repo>/issues/<n>","number":<n>}` | `400` empty/over-long `text`, oversized body, malformed; `429` rate limited (carries `Retry-After`); `502` GitHub rejected/unreachable; `503` `{"apiVersion":1,"error":"bug reporting is not configured"}` |
+
+See [§7 Bug reporting](#7-bug-reporting) for the field semantics, the size caps and what the
+resulting issue contains.
 
 > **Known limitation (documented):** after a `POST /admin/bootstrap` hot-replace, `POST /api/commands`
 > and the read endpoints follow the new game immediately, but `GET /api/view` and `GET /api/events`
@@ -173,9 +197,22 @@ The engine ships typed Java values with **no wire format**; the server owns the 
 
 - **Inbound commands** use **`@type`** = the variant's Java simple name.
 - **Everything else** — outbound events, rejections, and nested sealed unions (`Upgrade`,
-  `ResourceCardId`) — use **`@kind`** = the variant's simple name.
+  `ResourceCardId`, and — new at engine M11 — `EventCardResolution`) — use **`@kind`** = the
+  variant's simple name.
 
-The 48 valid inbound `@type` values are exactly the `Command` variant names from the
+**Two nested sealed unions as of engine M11:**
+- **`EventCardResolution`** (13 permitted record variants) is carried on `PlayEventCard.resolutions`
+  (`Map<EventCardId, EventCardResolution>`), keyed by the card it resolves; each entry's `value` is
+  tagged `@kind` like any other nested union. It needs no special-case codec support — the same
+  generic sealed-union machinery that already handles `Upgrade`/`ResourceCardId` covers it, including
+  the zero-component `GainConquestPointChoice` (encodes as just `{"@kind":"GainConquestPointChoice"}`,
+  no other keys).
+- **`Command.PurchaseBuildingOrModule.Upgrade`** (`Building`|`Module`) now appears **two places**: as
+  a direct command field (unchanged since before M11) and, new at M11.5, nested one level further
+  inside `EventCardResolution.PurchaseBuildingOrModuleChoice.upgrade` — the same type, same `@kind`
+  tagging, same codec, at two different nesting depths in the wire tree.
+
+The 65 valid inbound `@type` values are exactly the `Command` variant names from the
 [engine reference §3](../../rulesEngine/docs/api-reference.md#3-commands-client--engine-input):
 `ChooseFaction`, `PlacePlanet`, `PlaceBase`, `DeclineBasePlacement`, `PlaceZAxisRoute`,
 `PlaceStartingForces`, `PlaceOrder`, `RevealOrder`, `ExecuteOrder`, `TakeEventCardOption`,
@@ -187,15 +224,49 @@ The 48 valid inbound `@type` values are exactly the `Command` variant names from
 `PlaceCombatCardFromDeck`, `UnplaceCombatCard`, `ConfirmCardPlacement`, `ResolveSkirmish`,
 `ChooseSkirmishTarget`, `Retreat`, `UseStartOfBattleAbility`, `UseConsume`,
 `PassStartOfBattleAbilities`, `ChooseEndOfDestroyUnitsCasualty`, `WithdrawCloakedUnit`,
-`DeclineCloakWithdrawal`, `UseRecall`, `ChooseSplashCasualty` (the last eight are engine M9's
+`DeclineCloakWithdrawal`, `UseRecall`, `ChooseSplashCasualty` (these last eight are engine M9's
 combat-ability commands: Step 2 start-of-battle abilities, Cloaking's withdraw-or-decline choice,
 Recall, and the Step 7/8 forced-casualty choices — see
-[engine reference §3.6](../../rulesEngine/docs/api-reference.md#36-combat--while-a-battleframe-is-open-btl-bg-cbt-bg-gvf-bg-key-bg)).
+[engine reference §3.7 Combat](../../rulesEngine/docs/api-reference.md#37-combat--while-a-battleframe-is-open-btl-bg--cbt-bg--gvf-bg--key-bg-)
+— **note the section number moved from §3.6 to §3.7 when M10.2 inserted a Research-order section
+ahead of it**, so any older bookmark to §3.6 for combat is now stale),
+`DrawResearchCombatCards`, `PassResearchStep`, `PurchaseTechnology`,
+`ChooseSpecialResearchCapability` (engine M10.2/M10.4's research order and special orders — see
+[engine reference §3.6 Research order](../../rulesEngine/docs/api-reference.md#36-research-order-rch-bg---while-a-researchframe-is-open)),
+`UseEventCardStartOfBattleAbility`, `UseRetreatEventCard`, `UseAdaptiveStrategy`,
+`ChooseAdaptiveStrategyCard` (engine M11.1/M11.2's own additions to Combat §3.7 above — a
+battle-modifier Event-card ability and the Adaptive Strategy card-swap, both usable in place of the
+ordinary Step 2/6 commands), `UseIndustrialStrategy`, `UseProgressiveStrategy`,
+`UseSpecializedStrategy`, `DeclineStrategyChoice` (engine M11.2's Strategy-card family, resolved
+before Regrouping Steps 1–7 run — see
+[engine reference §3.8 Regrouping phase](../../rulesEngine/docs/api-reference.md#38-regrouping-phase--steps-8--9-regr-bg-);
+`PlayEventCard`/`DeclineEventCards`/`DiscardCombatCards` above are the same §3.8's Step 8/9
+commands — `PlayEventCard`'s variant name is unchanged but its shape grew, see below),
+`UsePreemptiveAction`, `DeclinePreemptiveAction`, `UseUnexpectedAction`, `DeclineUnexpectedAction`,
+`UseDoubleTime` (engine M11.6's three planning-time-triggered event cards — these do **not** route
+through `PlayEventCard`; they are their own top-level commands, documented at
+[engine reference §3.2 Planning phase](../../rulesEngine/docs/api-reference.md#32-planning-phase-plan-bg-)
+and
+[§3.3 Execution phase](../../rulesEngine/docs/api-reference.md#33-execution-phase--reveal--resolve-exec-bg-)).
 
 > Engine M10.1 added a trailing `destroys` field (`Set<UnitId>`, a tech-required unit's build-time
 > destroy cost) to `BuildUnit` — `{"@type":"BuildUnit","player":...,"order":...,"unit":...,
 > "areaIndex":...,"payment":[...],"destroys":[...]}` — encoded/decoded generically like any other
-> `Set` (§4 value encoding rules below); no new command variant, so the count above stays 48.
+> `Set` (§4 value encoding rules below); no new command variant.
+>
+> Engine M10.2–M10.4 added a trailing `special`/`useSpecialDiscount` boolean to `PlaceOrder`,
+> `BuildWorkers`, `BuildTransport`, `BuildUnit`, `BuildBase`, and `PurchaseBuildingOrModule` (whether
+> the command claims the special order's own discount/branch) — again a field change, not a new
+> variant, encoded/decoded generically like any other `boolean`.
+>
+> **Engine M11 introduced the first inbound `org.pcollections`-typed fields**: `PlayEventCard.cards`
+> (`PVector<EventCardId>`, replacing the old single `EventCardId card`) and `UseSpecializedStrategy.
+> cards` (`PSet<CardId>`). Both encode as a plain JSON array (§4 value encoding rules below), exactly
+> like a `List`/`Set` — the wire shape is unchanged; only the server-side reconstruction needed a
+> raw-type conversion (`IdCodec` converts to `TreePVector`/`HashTreePSet` ahead of the generic
+> `Collection` branch, because `PVector extends List` / `PSet extends Set` type-check against it but
+> don't construct correctly through it). Two more `PVector`/`PSet` fields live one level down, inside
+> `EventCardResolution` — see "Two nested sealed unions" above.
 
 ### Value encoding rules
 
@@ -223,7 +294,7 @@ job (a well-formed-but-illegal command becomes a `Rejection` / `422`).
 
 **Submit a command** (`type` field coexists with the `@type` discriminator — exactly the collision the `@` prefix protects):
 ```json
-{ "@type": "PlaceOrder", "player": "player1", "type": "BUILD", "planet": "char" }
+{ "@type": "PlaceOrder", "player": "player1", "type": "BUILD", "planet": "char", "special": false }
 ```
 Single-field: `{"@type":"DeclineEventCards","player":"player1"}`.
 
@@ -233,8 +304,21 @@ Single-field: `{"@type":"DeclineEventCards","player":"player1"}`.
   "player": "player1",
   "order": { "owner": "player1", "type": "MOBILIZE", "special": false, "index": 0 },
   "upgrade": { "@kind": "Building", "id": "terran_barracks" },
-  "payment": [ { "key": { "@kind": "AreaResourceCardId", "planet": "char", "areaIndex": 0 }, "value": 1 } ] }
+  "payment": [ { "key": { "@kind": "AreaResourceCardId", "planet": "char", "areaIndex": 0 }, "value": 1 } ],
+  "useSpecialDiscount": false }
 ```
+
+**`PlayEventCard` with a resolution** (engine M11: `cards` a `PVector<EventCardId>`, `resolutions` a
+`Map<EventCardId, EventCardResolution>` — the resolution nests a second sealed union inside the
+command, tagged `@kind` just like `Upgrade` above):
+```json
+{ "@type": "PlayEventCard",
+  "player": "player1",
+  "cards": [ 9 ],
+  "resolutions": [ { "key": 9, "value": { "@kind": "GainUnitsChoice", "optionIndex": 0, "planet": "char", "areaIndex": 0 } } ] }
+```
+A card that needs no resolution (most of them) simply has no entry in `resolutions` — it is never
+required to be present with a placeholder value.
 
 **Streamed event** (`GET /api/events`):
 ```
@@ -249,17 +333,28 @@ data: {"apiVersion":1,"seq":7,"event":{"@kind":"OrderPlaced","owner":"player1","
 
 Every rejection carries a `rule` component (a `RuleId` enum `name()`); see the
 [engine reference §4](../../rulesEngine/docs/api-reference.md#4-rejections-why-a-command-was-refused).
-The `Rejection` surface is 96 variants as of engine M10.1 (up from 94 at engine M9), the two new
-ones being `BuildingLevelSkipped` (`{"track":...,"currentLevel":...,"attemptedLevel":...,"rule":...}`)
-and `InvalidTechRequiredUnitDestroyCost` (`{"requiredType":...,"requiredCount":...,"rule":...}`), both
-tied to `BuildUnit`'s new `destroys` field above — encoded/decoded with no new codec code, same as
-every other `Rejection`.
+The `Rejection` surface is 119 variants as of engine `e16f7ae` (up from 118 at M11.6, up from 96 at
+engine M10.1, itself up from 94 at engine M9 — two of the M10.1 additions were `BuildingLevelSkipped`
+(`{"track":...,"currentLevel":...,"attemptedLevel":...,"rule":...}`) and
+`InvalidTechRequiredUnitDestroyCost` (`{"requiredType":...,"requiredCount":...,"rule":...}`), both
+tied to `BuildUnit`'s new `destroys` field above). The 22 further M10.2–M11.6 additions (research,
+special orders, and every event-card family), plus `e16f7ae`'s own gap-fix addition,
+`UnitAlreadyMovedThisOrder` (`{"unit":...,"rule":...}` — `Command.MoveUnit`/`TransportUnit`/
+`UseRecall` named a unit already relocated once this Mobilize order, closing a transport-then-move
+chain that could otherwise bypass Air Support's Limited Orbital Defense), encode/decode with no new
+codec code, same as every other `Rejection` — outbound is fully generic, so a new `Rejection`
+variant is only ever a count change here, never a code change.
 
 ### Redaction boundary
 
 `OutboundJson` is only ever handed a `RedactedEvent`, `PlayerView`, `Rejection`, or the catalog —
 each already blanks/omits hidden info and the `Rng` by construction. No code path ever serializes a
-raw `Event` or raw `GameState` to a seat.
+raw `Event` or raw `GameState` **to a seat**.
+
+> Two paths do serialize raw values, and neither answers a client: the persistence archive
+> (`game_event`, write-only from this server) and the bug-report issue body ([§7](#7-bug-reporting)),
+> which carries full unredacted state to a maintainer's GitHub tracker on purpose. Nothing in any
+> `/api` response changes.
 
 ---
 
@@ -299,7 +394,105 @@ raw `Event` or raw `GameState` to a seat.
 
 ---
 
-## 7. See also
+## 7. Bug reporting
+
+A player types what went wrong; the server files it as a GitHub issue with the whole game attached.
+
+### Is it even on?
+
+**The feature is off unless the server was configured for it**, and that is the normal state — every
+dev loop and the entire test suite run with it off. A client must therefore ask before showing the
+tab:
+
+```bash
+curl -s $BASE/api/bug-report/config | jq
+# { "apiVersion": 1, "enabled": false, "maxTextChars": 8000, "maxRequestBytes": 131072 }
+```
+
+`enabled:false` ⇒ hide the tab; `POST /api/bug-report` would answer `503`. The response deliberately
+carries **no** repository, owner or token — a client that knew where reports go would know whose
+account they go through. `maxTextChars`/`maxRequestBytes` are advisory copies of the server's caps so
+a UI can show a character counter instead of discovering the limit by being rejected.
+
+The two environment variables behind this are `SC_BUGREPORT_GITHUB_REPO` and
+`SC_BUGREPORT_GITHUB_TOKEN` — see [design ch. 4](design/04-http-api.md#bug-reporting-post-apibug-report).
+
+### Filing a report
+
+```bash
+curl -s -X POST -H "Content-Type: application/json" \
+  -d '{"text":"The board goes blank right after I press Execute.",
+       "client":{"userAgent":"...","appVersion":"1.4.2","seat":"raynor","screen":"1920x1080"},
+       "eventLog":["[12] OrderPlaced raynor","[13] OrderRevealed raynor"]}' \
+  $BASE/api/bug-report | jq
+# { "apiVersion": 1, "url": "https://github.com/acme/widgets/issues/57", "number": 57 }
+```
+
+| Field | Required | Notes |
+|---|---|---|
+| `text` | **yes** | The user's freetext. Non-blank, at most **8 000 characters**. Over the limit is a `400`, never a silent shortening — nobody but the reporter can decide which half of a description matters. |
+| `client` | no | Free-form JSON (user agent, app version, seat, screen…). Reproduced in the issue, never interpreted, so a client can add a field without a server release. Clipped at 4 000 rendered characters, and the clip is stated. |
+| `eventLog` | no | Array of strings: the log lines the user actually saw. Labelled in the issue as the *client's* view. |
+
+**Auth is not required** — the same as `/api/status` and `/api/health`, and deliberately so: a bug
+report is most valuable exactly when things are broken enough that the seat token isn't working.
+Send `Authorization: Bearer <seatToken>` anyway if you have one and the issue is attributed to that
+seat; an unresolvable token is not an error, just an unattributed report.
+
+### Limits
+
+| Limit | Value | On breach |
+|---|---|---|
+| Request body | 128 KiB | `400` — checked against `Content-Length` *before* the body is read |
+| `text` | 8 000 characters | `400` |
+| Reports per client per 10 min | 5 | `429` + `Retry-After` |
+| Reports per server per 10 min | 30 | `429` + `Retry-After` |
+
+The rate limit exists because this is the only endpoint that writes to a *third party's* system and
+requires no token. It is keyed on the peer address, which behind a proxy collapses to one bucket for
+everyone — which is why the global cap, not the per-client one, is the limit that actually holds.
+
+### What the issue contains
+
+> **The issue carries the server's FULL, UNREDACTED game state** — every player's hand, the `Rng`,
+> the undrawn decks. That is deliberate (a report limited to the reporter's own redacted slice
+> usually cannot diagnose the bug it is about), and the issue body says so in its first line. It
+> means a report filed while a game is in progress spoils that game for anyone who can read the
+> tracker. Choosing where reports land is `SC_BUGREPORT_GITHUB_REPO`'s job, and the only place that
+> decision can be made.
+
+Title: `[bug report] <first line of the report, shortened>`. Body, in order:
+
+1. The unredacted-state warning above.
+2. A table of **server-authoritative** facts: `gameId`, reporter, timestamp, round/phase, current
+   player, seats, ruleset, **RNG seed**, journal watermark and entry count, catalog `schemaVersion`,
+   engine build and server build.
+3. **The reported text**, verbatim, in a fenced block sized so nothing inside it can close the block
+   early and forge a server-assembled section.
+4. **The client context**, reproduced as JSON and labelled untrusted.
+5. **The client's event log — the reporting player's REDACTED view.** What that one seat could see.
+   Labelled unmistakably, because reading a redacted slice as ground truth makes hidden state look
+   like corrupt state.
+6. **The server state — FULL and UNREDACTED.** The complete authoritative `GameState` as JSON, taken
+   from the raw state snapshot and never through `Engine.viewFor`.
+7. **The server event log — FULL and UNREDACTED.** Every committed command from the journal in `seq`
+   order with the **raw `Event`s** it produced (not the `RedactedEvent`s the live feed carries), each
+   stamped with its own `seq`. Together with the seed record in (2) it replays the game exactly.
+
+If the assembled report exceeds GitHub's 65 536-character body limit, the bulk is trimmed in a fixed
+priority order — **the user's own words are never touched**, then the full state, then the journal,
+then the client's log — and **every trim is stated in the issue with exact counts**. Log entries are
+dropped oldest-first (a bug is about what happened last); the state blob is clipped at the end and
+labelled as no longer valid JSON. A truncated log that looks complete is worse than an obviously
+clipped one.
+
+The GitHub token never appears in a response body, in the issue, in an error message or in a log
+line. Upstream error text is quoted back (it is what diagnoses a bad token or an archived repo) with
+the credential scrubbed out of it.
+
+---
+
+## 8. See also
 
 - [**Engine API reference**](../../rulesEngine/docs/api-reference.md) — the exact shape of every
   command, event, state record, and catalog type carried over this API.

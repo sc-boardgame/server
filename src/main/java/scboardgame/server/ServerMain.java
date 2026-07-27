@@ -21,6 +21,8 @@ import scboardgame.server.auth.Seats;
 import scboardgame.server.bootstrap.AdminHandlers;
 import scboardgame.server.bootstrap.Bootstrap;
 import scboardgame.server.bootstrap.GameConfig;
+import scboardgame.server.bugreport.BugReportConfig;
+import scboardgame.server.bugreport.BugReportHandler;
 import scboardgame.server.host.GameHost;
 import scboardgame.server.host.GameHostRegistry;
 import scboardgame.server.host.InMemoryJournal;
@@ -80,6 +82,15 @@ import scboardgame.server.stream.SseChannel;
  * touched (asserted by {@code MemoryModeUnchangedTest}, not left to inspection). {@code POSTGRES}
  * resumes the game named by {@code SCBG_GAME_ID}, or provisions a fresh one when that is absent —
  * see {@link #startWithPostgres}.
+ *
+ * <p><b>Bug reporting.</b> {@link BugReportHandler} adds {@code GET /api/bug-report/config} and
+ * {@code POST /api/bug-report}, which file a GitHub issue carrying the reporter's freetext plus the
+ * server's own journal and state. It is <em>off</em> unless {@code SC_BUGREPORT_GITHUB_REPO} and
+ * {@code SC_BUGREPORT_GITHUB_TOKEN} are both set ({@link BugReportConfig}), which is the state
+ * every test and every dev loop runs in — an unconfigured server registers the routes, answers
+ * {@code enabled:false}/503, opens no HTTP client and holds no credential. Both paths live under
+ * {@code /api/*}, so they are inside {@link #configureCors}'s scoped rule and reachable from a
+ * browser client on an allowed origin; neither is under {@code /admin/*}.
  *
  * <h2>Seat tokens change across a restart — read this before filing a bug</h2>
  *
@@ -247,13 +258,27 @@ public final class ServerMain {
      */
     public static Running start(int port, long seed, int sseSubscriberCapacity,
                                 PersistenceConfig config, GameConfig game) {
+        return start(port, seed, sseSubscriberCapacity, config, game, BugReportConfig.fromEnvironment());
+    }
+
+    /**
+     * As {@link #start(int, long, int, PersistenceConfig, GameConfig)}, but with an explicit {@link
+     * BugReportConfig} instead of one read from the process environment — the seam the bug-report
+     * tests use to point the GitHub client at a local stub, so no test can ever file an issue in a
+     * real repository. Production always goes through {@link BugReportConfig#fromEnvironment()},
+     * which yields the disabled state unless {@code SC_BUGREPORT_GITHUB_REPO} and {@code
+     * SC_BUGREPORT_GITHUB_TOKEN} are both set.
+     */
+    public static Running start(int port, long seed, int sseSubscriberCapacity,
+                                PersistenceConfig config, GameConfig game, BugReportConfig bugReport) {
         Catalog catalog = CatalogFixtures.m1Stub();
         return switch (config.mode()) {
             // FILE shares MEMORY's wiring here: S6's DurableJournal is selected by the caller that
             // constructs a GameHost directly, never by ServerMain, and P2 deliberately does not
             // change that. Both are exactly today's behavior.
-            case MEMORY, FILE -> startInMemory(port, seed, sseSubscriberCapacity, catalog, game);
-            case POSTGRES -> startWithPostgres(port, seed, sseSubscriberCapacity, catalog, config, game);
+            case MEMORY, FILE -> startInMemory(port, seed, sseSubscriberCapacity, catalog, game, bugReport);
+            case POSTGRES ->
+                    startWithPostgres(port, seed, sseSubscriberCapacity, catalog, config, game, bugReport);
         };
     }
 
@@ -264,13 +289,13 @@ public final class ServerMain {
      * the path the chart's {@code database.enabled=false} renders).
      */
     private static Running startInMemory(int port, long seed, int sseSubscriberCapacity,
-                                         Catalog catalog, GameConfig game) {
+                                         Catalog catalog, GameConfig game, BugReportConfig bugReport) {
         Bootstrap.Provisioned provisioned = provision(game, seed);
         Journal journal = new InMemoryJournal(
                 new Journal.Seed(TreePVector.from(provisioned.seats()), provisioned.ruleset(), provisioned.seed()));
         GameHost host = new GameHost(catalog, provisioned.state(), journal);
         return wire(port, sseSubscriberCapacity, catalog, host,
-                provisioned.seats(), provisioned.ruleset(), UUID.randomUUID().toString(), null, game);
+                provisioned.seats(), provisioned.ruleset(), UUID.randomUUID().toString(), null, game, bugReport);
     }
 
     /**
@@ -313,7 +338,8 @@ public final class ServerMain {
      * state (plan.md P2 task 5).
      */
     private static Running startWithPostgres(int port, long seed, int sseSubscriberCapacity,
-                                             Catalog catalog, PersistenceConfig config, GameConfig game) {
+                                             Catalog catalog, PersistenceConfig config, GameConfig game,
+                                             BugReportConfig bugReport) {
         Database db = Database.open(config);
         try {
             GameRegistry registry = new GameRegistry(db);
@@ -370,7 +396,7 @@ public final class ServerMain {
 
             List<PlayerId> seats = List.copyOf(lease.seed().players());
             return wire(port, sseSubscriberCapacity, catalog, host,
-                    seats, lease.seed().ruleset(), gameId.toString(), db, game);
+                    seats, lease.seed().ruleset(), gameId.toString(), db, game, bugReport);
         } catch (RuntimeException e) {
             // Never leave a pool open behind a startup that failed; and never start a server that
             // cannot persist — the caller sees a diagnosable failure instead.
@@ -389,7 +415,7 @@ public final class ServerMain {
      */
     private static Running wire(int port, int sseSubscriberCapacity, Catalog catalog, GameHost host,
                                 List<PlayerId> players, Ruleset ruleset, String gameId, Database db,
-                                GameConfig game) {
+                                GameConfig game, BugReportConfig bugReport) {
         boolean injected = game.seatTokens().isPresent();
         Seats seats = injected
                 ? InjectedSeats.of(game.seatTokens().orElseThrow())
@@ -408,6 +434,9 @@ public final class ServerMain {
             new ViewHandler(host, seats).register(config.routes);
             new SseChannel(host, seats, sseSubscriberCapacity).register(config.routes);
             new AdminHandlers(registry, catalog, adminToken).register(config.routes);
+            // Registry-resolved like the command/read handlers, so a report always describes the
+            // game that is live right now rather than whichever one started the process.
+            BugReportHandler.from(registry, bugReport).register(config.routes);
             HttpErrorHandling.register(config.routes);
         });
         app.start(port);

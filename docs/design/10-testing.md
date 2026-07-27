@@ -94,6 +94,40 @@ a test that would fail loudly if it broke. Tests are grouped by the concern they
   `ServerMain.resolvePort`/`resolveAdminToken` directly (pure functions over their inputs), so it
   needs no environment mutation and genuinely runs.
 
+## Bug reporting (`bugreport/`)
+
+Nothing in this group can create an issue in a real repository. `FakeGitHub` is a
+`com.sun.net.httpserver.HttpServer` on an ephemeral loopback port, and
+`SC_BUGREPORT_GITHUB_API_BASE_URL` is what points the client at it — the seam exists for exactly this
+reason, because "it only ran once" is not a property a test suite has.
+
+- **`BugReportConfigTest`** — `fromMap` enabled/disabled, every repo spelling (`owner/repo`, the
+  browser URL, `.git`, a clone line), each variable missing *and* blank, a malformed repo failing
+  fast while naming the variable, and `toString` redacting the token.
+- **`IssueAssemblerTest`** — title derivation; a freetext containing a fence unable to close its own
+  block (asserted positionally: the forged heading must sit *between* the opening and closing
+  fences); the full state present and labelled apart from the reporting player's redacted view; the
+  unredacted-state warning opening the body; truncation of the state and both logs with every drop
+  **announced with exact counts**; the user's own words surviving a truncation intact; the stated
+  priority order (state > journal > client log) holding when all three are oversized.
+- **`BugReportEndpointTest`** — the documented contract over real HTTP against a real `ServerMain`:
+  `201` (asserting the issue carries the *server's* journal, after playing a real command), **the
+  full-unredacted-state proof** (drives Setup until both seats exist, then asserts the issue carries
+  the real `Rng` — which every seat's `PlayerView` zeroes, asserted first as a precondition, so this
+  cannot pass against a redacted dump — plus the other player's own record and every raw `Event`
+  verbatim), `400`
+  (empty/over-long text, malformed body, wrongly-typed `eventLog`, oversized body), `429`, `502`
+  (upstream rejection, unreachable host, a `201` with no issue number) and `503` when unconfigured.
+- **`TokenNeverLeaksTest`** — the one that matters. Drives the full path against a stub that echoes
+  the `Authorization` header back in its error body — the case real GitHub would never produce and a
+  naive "include the upstream response" implementation leaks a PAT through — and asserts the token is
+  absent from every response body, from the filed issue (including when a user pastes it into the
+  freetext or a client smuggles it through `client`/`eventLog`), and from captured `System.out`/
+  `System.err`. Each case also asserts the *redaction marker* is present, so it cannot pass
+  vacuously against a server that simply logged nothing.
+- **`RateLimitTest`** — window arithmetic against a hand-moved clock: per-client and global caps,
+  rollover, and that repeated refusals do not push the window forward.
+
 ## Durability — PostgreSQL backend (Testcontainers; genuinely run against PostgreSQL 17)
 
 `PostgresTestBase` (`src/test/java/scboardgame/server/persistence/`) is the shared harness every
@@ -142,7 +176,12 @@ worth keeping precisely, not blurring into either "unproven" or "proven impossib
 
 ## Running the suite
 
-`./gradlew build` runs everything: **190 tests, 190 passed, 0 skipped, 0 failed**, including every
+`./gradlew build` runs everything: **256 tests, 256 passed, 0 skipped, 0 failed** as of engine
+`e16f7ae`'s gap-fix catch-up (253/253/0/0 at Iteration 5's M10.2–M11.6 catch-up; 190/190/0/0 at
+persistence P3's original writing; the latest growth is three `CommandCodecRoundTripTest`
+additions pinning the renamed `PlacePlanet.Attachment.existingPlanetPrintedSide` wire key — the
+17-command registry extension, the `IdCodec` PVector/PSet fix, the `RevealOrder` re-shape all
+predate it — not new persistence work), including every
 database-backed class in the section above, against real PostgreSQL 17. Concurrency- and
 timing-sensitive tests (the `GameHost*`, SSE, and file-durability suites) were each re-run several
 times during development to rule out flakiness. HTTP/SSE tests bind an ephemeral port (`start(0,

@@ -672,10 +672,13 @@ has simply not had two chart jobs overlap yet.
   `$`, so bash expanded `$sc-boardgame` before the value was ever used and `set -u` killed the step
   with `line 4: sc: unbound variable` — which reads like a syntax error in the workflow rather than a
   value problem. Secrets now arrive via `env:`, where nothing parses them as source.
-- **`.engine-ref: main` named a branch that does not exist on Gitea.** `rulesEngine`'s mirror
-  workflow lives only on its `ci/gitea-mirror` branch and has never been merged, so `main` has never
-  mirrored and the Gitea copy has exactly one branch. Pinned to a SHA; see that file for how to
-  unpin. **This is the outstanding half of G0.**
+- **`.engine-ref: main` initially named a branch that did not exist on Gitea.** An earlier iteration
+  claimed `rulesEngine`'s `main` did not mirror because the mirror workflow lived only on
+  `ci/gitea-mirror` and had never been merged. This was a measurement error: the workflow triggers on
+  `branches: "**"` (every branch), so `main` has been mirrored all along. Verified 2026-07-27:
+  Gitea has `main` at `3298dac04` and the pinned SHA is present. This was pinned to a SHA as a
+  precaution; that precaution is no longer necessary, but the SHA pin remains deliberate and
+  reviewable. See `.engine-ref` for the full correction.
 - **The step that reports whether the DB tests ran became a second failure.** The runner invokes
   `run:` with `-e` already set and `set -uo pipefail` does not remove it, so on a build that never
   reached the test task an unmatched glob made `grep` exit 2 — stacking a bogus "exit code 2" on top
@@ -688,10 +691,11 @@ registry: a branch build pushes `server:<sha8>` and nothing else, and the chart 
 
 ### What is still not proven
 
-- **`rulesEngine`'s `main` does not mirror to Gitea**, so `.engine-ref` is pinned to the head of its
-  `ci/gitea-mirror` branch — the newest engine revision that exists on Gitea at all. Merging that
-  branch into `rulesEngine`'s `main` on GitHub closes G0 properly and lets `.engine-ref` name a
-  branch again.
 - **§9's end-to-end cluster run has not been repeated against the published artifacts.** §13's run
   used a locally built image. The pipeline's own output is now in Harbor, but no game has yet been
   created from `sc-game-server` 0.1.0 *as published*.
+
+Note (2026-07-27): The earlier claim that `rulesEngine`'s `main` did not mirror has been corrected.
+The mirror is up-to-date and the pinned SHA requirement is satisfied. The SHA pin in `.engine-ref`
+remains deliberate and reviewable, but `.engine-ref` could name `main` if desired — it is present
+on Gitea as claimed in the file's top comment.

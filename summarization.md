@@ -85,7 +85,8 @@ This is exactly how M8 combat (skirmish/support/combat-card commands) was absorb
 
 ## Wire format cheat-sheet (`docs/design/03-serialization-codec.md`)
 
-- Envelopes carry `"apiVersion": 1`. Catalog carries `"schemaVersion"` (engine's, currently 16).
+- Envelopes carry `"apiVersion": 1`. Catalog carries `"schemaVersion"` (engine's, currently 31 as
+  of the Iteration 5 M10.2–M11.6 catch-up; it was 16 pre-Iteration-5).
 - Discriminators are **`@`-prefixed**: `@type` for inbound commands, `@kind` for all other sealed
   unions. (Bare `type`/`kind` collide with real components like `PlaceOrder.type`/`GameEnded.kind`.)
 - Enums → `name()`. `Optional` → value or `null`. `Map` → array of `{"key","value"}` entries.
@@ -130,7 +131,23 @@ malformed, 401 bad token, 403 impersonation, 422 rule refusal (+`RuleId`).
 
 ## Current status & known follow-ups
 
-S0–S6 implemented; combat (engine M8) absorbed via the codec. Open, documented, isolated follow-ups:
-spectator viewpoint needs an engine public-redaction addition; `ViewHandler`/`SseChannel` aren't
-`GameHostRegistry`-aware after `/admin/bootstrap` hot-replace; the in-memory journal never trims. See
-each `docs/design/` chapter's "Known limits".
+S0–S6 implemented, plus the PostgreSQL persistence work (P1–P3, `docs/implementation/persistence/`).
+`./gradlew build` is green at **253 tests, 0 failures** (`docs/design/README.md`'s Status section
+has the exact breakdown). Combat (engine M8), combat abilities (M9), research/special orders (M10),
+and event-card effects (M11) have all been absorbed via the codec — most recently Iteration 5's
+one-jump pin-forward from engine `d41ff8f` (M10.1) to `bf6039b` (M11.6 + the `RevealOrder`
+re-shape), which grew `CommandCodec.REGISTRY` from 48 to 65 entries and fixed a real `IdCodec` bug
+(PCollections-typed inbound fields were reconstructed as plain `ArrayList`/`LinkedHashSet`, which
+type-checked then threw at the canonical-constructor call — an HTTP 500, not a 400). See
+[`docs/design/08-engine-coupling-and-drift.md`](docs/design/08-engine-coupling-and-drift.md) and
+[`docs/design/03-serialization-codec.md`](docs/design/03-serialization-codec.md).
+
+**Update (2026-07-27):** An earlier claim that `rulesEngine`'s `ci/gitea-mirror` was stuck at
+`d41ff8f` and would break CI was FALSE — it was measured against the stale GitHub branch, not the
+actual Gitea mirror. Verified directly against Gitea: the mirror is up-to-date, the pinned SHA
+`e2628c9e36e660edd477ff41578ee5a15f717aea` exists on Gitea, and CI is not broken. See the
+correction in `.engine-ref`.
+
+Other open, documented, isolated follow-ups: spectator viewpoint needs an engine public-redaction
+addition; `ViewHandler`/`SseChannel` aren't `GameHostRegistry`-aware after `/admin/bootstrap`
+hot-replace; the in-memory journal never trims. See each `docs/design/` chapter's "Known limits".

@@ -93,6 +93,34 @@ user accounts of their own. Real authentication/identity is a manager/gateway co
 are kept pluggable (`Seats` interface, the admin-gate check) so the manager can later supply
 signed/short-lived tokens without changing handler code.
 
+## The bug-report endpoint is deliberately unauthenticated (ch. 4)
+
+`POST /api/bug-report` requires no token, like `GET /api/status` and `/api/health`. That is a
+decision, not an oversight: a bug report is most valuable exactly when something is broken enough
+that the seat token is not working, and demanding one would silence the reports worth having. A
+bearer token is *honored* when present — it attributes the issue to a seat — and an unresolvable one
+produces an unattributed report rather than a `401`.
+
+What replaces authentication there is a size cap and a rate limit (128 KiB, 8 000 characters of
+freetext, 5 reports per caller and 30 per server per 10 minutes). It is the only endpoint that causes
+a write to a *third party's* system, which is the whole reason it needs a ceiling at all.
+
+**A filed bug report contains full unredacted state.** `POST /api/bug-report` puts the whole
+authoritative `GameState` and the raw journal `Event`s into the issue — every seat's hand, the `Rng`,
+the undrawn decks — deliberately, because a report limited to the reporter's redacted slice usually
+cannot diagnose the bug it is about (ch. 4). Nothing is returned to the caller: the `201` body is
+`{url, number}`. But the *destination* is a real disclosure decision, and it is made once, by whoever
+sets `SC_BUGREPORT_GITHUB_REPO`. Point it at a tracker the players cannot read if games are meant to
+stay unspoiled; the issue body says as much in its first line either way.
+
+**The GitHub PAT is a second credential this server holds**, alongside the seat and admin tokens, and
+it is the one with reach outside the process. It lives only in `BugReportConfig.Destination`, is read
+only by `HttpGitHubIssues`, and is written only into an outbound `Authorization` header — never a
+response, an issue body, an error message or a log line. `Redaction` scrubs it from upstream error
+text (the one string the server does not author) and from the assembled issue; `Destination.toString`
+redacts like `PersistenceConfig`'s password. Scope the PAT to the single repository that should
+receive reports: anyone who can reach the server can cause an issue to be created with it.
+
 ## Known limits
 
 - Tokens are in-memory and printed at startup; there is no rotation or revocation. A manager layer owns
@@ -105,3 +133,7 @@ signed/short-lived tokens without changing handler code.
   action.
 - The admin token now has an environment-variable override (`SCBG_ADMIN_TOKEN`); it still has no
   rotation or revocation of its own beyond restarting the container with a new value.
+- The bug-report PAT (`SC_BUGREPORT_GITHUB_TOKEN`) has no rotation either, and the rate limit is
+  keyed on the peer address — behind a proxy that collapses to one bucket for every caller, so the
+  global cap is what actually holds. Both are acceptable under the trust model above and would need
+  revisiting if the API were ever exposed raw.
