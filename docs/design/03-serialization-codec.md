@@ -178,3 +178,15 @@ separate, deliberately un-redacted permanent record that this server writes but 
 (ch. 6 has the full schema and hierarchy). The drift alarm above covers this caller too, so a future
 `Event` variant `OutboundJson` can't encode fails the build here, not mid-game inside
 `PostgresJournal.append`.
+
+**A third un-redacted caller arrived with bug reporting (ch. 4).** `bugreport.ReportContext` hands
+`OutboundJson.encode` both a raw `GameState` (from `GameHost.currentState()`, the accessor whose own
+Javadoc says it sits outside the redaction boundary) and every raw `Event` off the journal, and
+`IssueAssembler` puts the result into a GitHub issue. This is the same category as the archive above,
+not a hole in the guarantee: the destination is a maintainer's tracker chosen by whoever set
+`SC_BUGREPORT_GITHUB_REPO`, never a seat, and no `/api` response carries any of it. It is a
+*deliberate* inversion — a report limited to the reporter's own redacted slice usually cannot
+diagnose the bug it is about, since that slice is the half already known to be wrong — and the
+assembled issue opens with a warning saying so in as many words. Unlike the archive, this caller must
+never fail the request, so it catches `OutboundJson`'s drift alarm and records the failure *in the
+issue* rather than turning the one report about a novel engine shape into a 500.

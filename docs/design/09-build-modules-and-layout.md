@@ -15,12 +15,16 @@ src/main/java/scboardgame/server/
   stream/             # SseChannel — the SSE transport                                         (ch. 5)
   auth/               # Seats, InMemorySeats, CommandActor                                      (ch. 7)
   bootstrap/          # Bootstrap (newGame provisioning) + AdminHandlers                        (ch. 6, 7)
+  bugreport/          # BugReportConfig, BugReportHandler, IssueAssembler, ReportContext,
+                      #   GitHubIssues + HttpGitHubIssues, RateLimit, Redaction — the ONLY
+                      #   package that ever holds the GitHub PAT                              (ch. 4)
   persistence/        # PersistenceConfig, Database, SqlErrors, BuildInfo, PostgresJournal,
                       #   GameRegistry, JournalFencedException, PersistenceException,
                       #   CompletionRecorder — the ONLY package permitted to touch JDBC       (ch. 6)
 ```
 
-**Framework isolation:** only `http/`, `stream/`, `bootstrap/`'s handler classes, and `ServerMain`
+**Framework isolation:** only `http/`, `stream/`, `bootstrap/`'s and `bugreport/`'s handler classes,
+and `ServerMain`
 import Javalin/Jetty. `host/` and `codec/` are framework-agnostic — the framework choice is reversible
 and scoped to those packages. Each package carries a `package-info.java` stating its one
 responsibility.

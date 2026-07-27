@@ -71,6 +71,13 @@ services:
       # first, or let a first run mint one and reuse the id it prints) to resume the same game
       # across restarts. See README.md's "Run with Docker" section.
       SCBG_GAME_ID: ${SCBG_GAME_ID:-}
+      # Bug reporting (POST /api/bug-report). Forwarded for the same reason SCBG_GAME_ID above is:
+      # a `.env` value never reaches the container unless a key here names it. Both default to an
+      # empty string, and BugReportConfig.fromMap treats blank as unset — so out of the box the
+      # feature is OFF (GET /api/bug-report/config reports {"enabled":false}, POST answers 503) and
+      # the container holds no credential. Set both in `.env` to enable it.
+      SC_BUGREPORT_GITHUB_REPO: ${SC_BUGREPORT_GITHUB_REPO:-}
+      SC_BUGREPORT_GITHUB_TOKEN: ${SC_BUGREPORT_GITHUB_TOKEN:-}
     ports:
       - "${SCBG_PORT:-7070}:7070"
     restart: unless-stopped

@@ -94,6 +94,40 @@ a test that would fail loudly if it broke. Tests are grouped by the concern they
   `ServerMain.resolvePort`/`resolveAdminToken` directly (pure functions over their inputs), so it
   needs no environment mutation and genuinely runs.
 
+## Bug reporting (`bugreport/`)
+
+Nothing in this group can create an issue in a real repository. `FakeGitHub` is a
+`com.sun.net.httpserver.HttpServer` on an ephemeral loopback port, and
+`SC_BUGREPORT_GITHUB_API_BASE_URL` is what points the client at it — the seam exists for exactly this
+reason, because "it only ran once" is not a property a test suite has.
+
+- **`BugReportConfigTest`** — `fromMap` enabled/disabled, every repo spelling (`owner/repo`, the
+  browser URL, `.git`, a clone line), each variable missing *and* blank, a malformed repo failing
+  fast while naming the variable, and `toString` redacting the token.
+- **`IssueAssemblerTest`** — title derivation; a freetext containing a fence unable to close its own
+  block (asserted positionally: the forged heading must sit *between* the opening and closing
+  fences); the full state present and labelled apart from the reporting player's redacted view; the
+  unredacted-state warning opening the body; truncation of the state and both logs with every drop
+  **announced with exact counts**; the user's own words surviving a truncation intact; the stated
+  priority order (state > journal > client log) holding when all three are oversized.
+- **`BugReportEndpointTest`** — the documented contract over real HTTP against a real `ServerMain`:
+  `201` (asserting the issue carries the *server's* journal, after playing a real command), **the
+  full-unredacted-state proof** (drives Setup until both seats exist, then asserts the issue carries
+  the real `Rng` — which every seat's `PlayerView` zeroes, asserted first as a precondition, so this
+  cannot pass against a redacted dump — plus the other player's own record and every raw `Event`
+  verbatim), `400`
+  (empty/over-long text, malformed body, wrongly-typed `eventLog`, oversized body), `429`, `502`
+  (upstream rejection, unreachable host, a `201` with no issue number) and `503` when unconfigured.
+- **`TokenNeverLeaksTest`** — the one that matters. Drives the full path against a stub that echoes
+  the `Authorization` header back in its error body — the case real GitHub would never produce and a
+  naive "include the upstream response" implementation leaks a PAT through — and asserts the token is
+  absent from every response body, from the filed issue (including when a user pastes it into the
+  freetext or a client smuggles it through `client`/`eventLog`), and from captured `System.out`/
+  `System.err`. Each case also asserts the *redaction marker* is present, so it cannot pass
+  vacuously against a server that simply logged nothing.
+- **`RateLimitTest`** — window arithmetic against a hand-moved clock: per-client and global caps,
+  rollover, and that repeated refusals do not push the window forward.
+
 ## Durability — PostgreSQL backend (Testcontainers; genuinely run against PostgreSQL 17)
 
 `PostgresTestBase` (`src/test/java/scboardgame/server/persistence/`) is the shared harness every

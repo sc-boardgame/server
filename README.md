@@ -123,6 +123,12 @@ Three things worth knowing before you reach for it:
   injects seat tokens instead of minting them, which is what lets a player's token survive a
   container restart. `SCBG_CORS_ALLOWED_ORIGINS` turns on CORS for `/api/*` only. With none of them
   set, everything behaves exactly as it always has.
+- **Bug reporting is opt-in.** `SC_BUGREPORT_GITHUB_REPO` (`owner/repo` or the full GitHub URL) and
+  `SC_BUGREPORT_GITHUB_TOKEN` (a PAT) turn on `POST /api/bug-report`, which files a GitHub issue
+  carrying the reporter's text plus the server's own journal and state. With either unset or blank
+  the feature is simply **off**: `GET /api/bug-report/config` reports `{"enabled":false}`, `POST`
+  answers `503`, and no credential is held. See
+  [`docs/api-reference.md` §7](docs/api-reference.md#7-bug-reporting).
 - **The schema is not the chart's job.** Game containers run Flyway `validate`; something has to
   migrate first. That is [`deploy/db-init/`](deploy/db-init), run once per database.
 - **Argo CD is not this repo's job either.** The pipeline stops at `helm push`; the manager creates

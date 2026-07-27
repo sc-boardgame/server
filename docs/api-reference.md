@@ -70,6 +70,7 @@ is *flat* (`apiVersion` at top level); the SSE frame nests `apiVersion`/`seq`/`e
 | `GET /api/catalog` | public | Static rules catalog JSON | `CatalogExporter.toJson` verbatim (carries `"schemaVersion"`; cacheable) |
 | `GET /api/meta` | public | Game id, seats, ruleset (never a token) | `{"apiVersion":1,"gameId":"<uuid>","players":["<leader>",...],"ruleset":{"broodWar":<bool>,"variants":[...]}}` |
 | `GET /api/health` | public | Liveness | `{"apiVersion":1,"status":"ok"}` |
+| `GET /api/bug-report/config` | public | Whether bug reporting is configured, and the client's size budget | `{"apiVersion":1,"enabled":<bool>,"maxTextChars":8000,"maxRequestBytes":131072}` |
 
 - `phase` ∈ `{SETUP, PLANNING, EXECUTION, REGROUPING, GAME_OVER}`; `currentPlayer` is a leader string or `null`.
 - `GET /api/legal-commands` is a passthrough of `Engine.legalCommands` — each element is a fully-formed,
@@ -105,6 +106,15 @@ is *flat* (`apiVersion` at top level); the SSE frame nests `apiVersion`/`seq`/`e
 - **Resume:** `{"resumeJournalFile":"<path>"[,"resumeSnapshotFile":"<path>"]}` (players/ruleset/seed come from the journal header).
 
 A bad body → `400`; a missing/invalid `X-Admin-Token` → `401` `{"apiVersion":1,"error":"missing or invalid X-Admin-Token"}`.
+
+### Bug reporting
+
+| Method & path | Auth | Request body | Success | Errors |
+|---|---|---|---|---|
+| `POST /api/bug-report` | public (a Bearer token, if sent, attributes the report to a seat) | `{"text":"<freetext>","client":{...},"eventLog":["line",...]}` | `201` `{"apiVersion":1,"url":"https://github.com/<owner>/<repo>/issues/<n>","number":<n>}` | `400` empty/over-long `text`, oversized body, malformed; `429` rate limited (carries `Retry-After`); `502` GitHub rejected/unreachable; `503` `{"apiVersion":1,"error":"bug reporting is not configured"}` |
+
+See [§7 Bug reporting](#7-bug-reporting) for the field semantics, the size caps and what the
+resulting issue contains.
 
 > **Known limitation (documented):** after a `POST /admin/bootstrap` hot-replace, `POST /api/commands`
 > and the read endpoints follow the new game immediately, but `GET /api/view` and `GET /api/events`
@@ -336,7 +346,12 @@ change here, never a code change.
 
 `OutboundJson` is only ever handed a `RedactedEvent`, `PlayerView`, `Rejection`, or the catalog —
 each already blanks/omits hidden info and the `Rng` by construction. No code path ever serializes a
-raw `Event` or raw `GameState` to a seat.
+raw `Event` or raw `GameState` **to a seat**.
+
+> Two paths do serialize raw values, and neither answers a client: the persistence archive
+> (`game_event`, write-only from this server) and the bug-report issue body ([§7](#7-bug-reporting)),
+> which carries full unredacted state to a maintainer's GitHub tracker on purpose. Nothing in any
+> `/api` response changes.
 
 ---
 
@@ -376,7 +391,105 @@ raw `Event` or raw `GameState` to a seat.
 
 ---
 
-## 7. See also
+## 7. Bug reporting
+
+A player types what went wrong; the server files it as a GitHub issue with the whole game attached.
+
+### Is it even on?
+
+**The feature is off unless the server was configured for it**, and that is the normal state — every
+dev loop and the entire test suite run with it off. A client must therefore ask before showing the
+tab:
+
+```bash
+curl -s $BASE/api/bug-report/config | jq
+# { "apiVersion": 1, "enabled": false, "maxTextChars": 8000, "maxRequestBytes": 131072 }
+```
+
+`enabled:false` ⇒ hide the tab; `POST /api/bug-report` would answer `503`. The response deliberately
+carries **no** repository, owner or token — a client that knew where reports go would know whose
+account they go through. `maxTextChars`/`maxRequestBytes` are advisory copies of the server's caps so
+a UI can show a character counter instead of discovering the limit by being rejected.
+
+The two environment variables behind this are `SC_BUGREPORT_GITHUB_REPO` and
+`SC_BUGREPORT_GITHUB_TOKEN` — see [design ch. 4](design/04-http-api.md#bug-reporting-post-apibug-report).
+
+### Filing a report
+
+```bash
+curl -s -X POST -H "Content-Type: application/json" \
+  -d '{"text":"The board goes blank right after I press Execute.",
+       "client":{"userAgent":"...","appVersion":"1.4.2","seat":"raynor","screen":"1920x1080"},
+       "eventLog":["[12] OrderPlaced raynor","[13] OrderRevealed raynor"]}' \
+  $BASE/api/bug-report | jq
+# { "apiVersion": 1, "url": "https://github.com/acme/widgets/issues/57", "number": 57 }
+```
+
+| Field | Required | Notes |
+|---|---|---|
+| `text` | **yes** | The user's freetext. Non-blank, at most **8 000 characters**. Over the limit is a `400`, never a silent shortening — nobody but the reporter can decide which half of a description matters. |
+| `client` | no | Free-form JSON (user agent, app version, seat, screen…). Reproduced in the issue, never interpreted, so a client can add a field without a server release. Clipped at 4 000 rendered characters, and the clip is stated. |
+| `eventLog` | no | Array of strings: the log lines the user actually saw. Labelled in the issue as the *client's* view. |
+
+**Auth is not required** — the same as `/api/status` and `/api/health`, and deliberately so: a bug
+report is most valuable exactly when things are broken enough that the seat token isn't working.
+Send `Authorization: Bearer <seatToken>` anyway if you have one and the issue is attributed to that
+seat; an unresolvable token is not an error, just an unattributed report.
+
+### Limits
+
+| Limit | Value | On breach |
+|---|---|---|
+| Request body | 128 KiB | `400` — checked against `Content-Length` *before* the body is read |
+| `text` | 8 000 characters | `400` |
+| Reports per client per 10 min | 5 | `429` + `Retry-After` |
+| Reports per server per 10 min | 30 | `429` + `Retry-After` |
+
+The rate limit exists because this is the only endpoint that writes to a *third party's* system and
+requires no token. It is keyed on the peer address, which behind a proxy collapses to one bucket for
+everyone — which is why the global cap, not the per-client one, is the limit that actually holds.
+
+### What the issue contains
+
+> **The issue carries the server's FULL, UNREDACTED game state** — every player's hand, the `Rng`,
+> the undrawn decks. That is deliberate (a report limited to the reporter's own redacted slice
+> usually cannot diagnose the bug it is about), and the issue body says so in its first line. It
+> means a report filed while a game is in progress spoils that game for anyone who can read the
+> tracker. Choosing where reports land is `SC_BUGREPORT_GITHUB_REPO`'s job, and the only place that
+> decision can be made.
+
+Title: `[bug report] <first line of the report, shortened>`. Body, in order:
+
+1. The unredacted-state warning above.
+2. A table of **server-authoritative** facts: `gameId`, reporter, timestamp, round/phase, current
+   player, seats, ruleset, **RNG seed**, journal watermark and entry count, catalog `schemaVersion`,
+   engine build and server build.
+3. **The reported text**, verbatim, in a fenced block sized so nothing inside it can close the block
+   early and forge a server-assembled section.
+4. **The client context**, reproduced as JSON and labelled untrusted.
+5. **The client's event log — the reporting player's REDACTED view.** What that one seat could see.
+   Labelled unmistakably, because reading a redacted slice as ground truth makes hidden state look
+   like corrupt state.
+6. **The server state — FULL and UNREDACTED.** The complete authoritative `GameState` as JSON, taken
+   from the raw state snapshot and never through `Engine.viewFor`.
+7. **The server event log — FULL and UNREDACTED.** Every committed command from the journal in `seq`
+   order with the **raw `Event`s** it produced (not the `RedactedEvent`s the live feed carries), each
+   stamped with its own `seq`. Together with the seed record in (2) it replays the game exactly.
+
+If the assembled report exceeds GitHub's 65 536-character body limit, the bulk is trimmed in a fixed
+priority order — **the user's own words are never touched**, then the full state, then the journal,
+then the client's log — and **every trim is stated in the issue with exact counts**. Log entries are
+dropped oldest-first (a bug is about what happened last); the state blob is clipped at the end and
+labelled as no longer valid JSON. A truncated log that looks complete is worse than an obviously
+clipped one.
+
+The GitHub token never appears in a response body, in the issue, in an error message or in a log
+line. Upstream error text is quoted back (it is what diagnoses a bad token or an archived repo) with
+the credential scrubbed out of it.
+
+---
+
+## 8. See also
 
 - [**Engine API reference**](../../rulesEngine/docs/api-reference.md) — the exact shape of every
   command, event, state record, and catalog type carried over this API.

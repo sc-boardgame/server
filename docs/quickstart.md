@@ -198,6 +198,53 @@ curl -s -X POST -H "X-Admin-Token: $ADMIN" -H "Content-Type: application/json" \
 > game that was live at startup until the process restarts (a documented follow-up). For the normal
 > flow — provision once, then play — this doesn't arise.
 
+## 8. File a bug report (optional — off by default)
+
+The server can turn a player's freetext into a GitHub issue carrying the whole game. **It is off
+unless you configure it**, which is how every dev loop and the whole test suite run. Ask first:
+
+```bash
+curl -s $BASE/api/bug-report/config | jq
+# { "apiVersion": 1, "enabled": false, "maxTextChars": 8000, "maxRequestBytes": 131072 }
+```
+
+`enabled:false` ⇒ a client should hide its Bugreport tab, and `POST /api/bug-report` answers `503`.
+To turn it on, set both variables before starting the server:
+
+```bash
+export SC_BUGREPORT_GITHUB_REPO=acme/widgets            # or https://github.com/acme/widgets
+export SC_BUGREPORT_GITHUB_TOKEN=<a GitHub PAT with issue-write on that repo>
+./gradlew run
+```
+
+Then:
+
+```bash
+curl -s -X POST -H "Content-Type: application/json" \
+  -d '{"text":"The board goes blank right after Execute.",
+       "client":{"appVersion":"1.4.2","seat":"raynor"},
+       "eventLog":["[12] OrderPlaced raynor"]}' \
+  $BASE/api/bug-report | jq
+# { "apiVersion": 1, "url": "https://github.com/acme/widgets/issues/57", "number": 57 }
+```
+
+No token is required (a bug report matters most when your seat token is the thing that broke), but
+sending `Authorization: Bearer $P1` attributes the issue to that seat. The issue carries the
+freetext, the client's log (labelled as *that seat's redacted view*) and — the point of the whole
+thing — the **server's full, unredacted** `GameState` and raw event journal. Body cap 128 KiB,
+freetext cap 8 000 characters, 5 reports per client per 10 minutes.
+
+> **A filed issue spoils the game.** Full unredacted state means every player's hand, the decks and
+> the RNG. That is deliberate — a report showing only the reporter's own view usually cannot
+> diagnose the bug it is about — and the issue says so in its first line. Point
+> `SC_BUGREPORT_GITHUB_REPO` at a tracker the players cannot read if that matters to you.
+
+> **Careful with the token.** It is a real credential for a real account, and anyone who can reach
+> this server can cause an issue to be created with it. The server never returns it, logs it, or puts
+> it in an issue — but scope the PAT to the one repository that is meant to receive reports.
+
+Full field reference: [`api-reference.md` §7](api-reference.md#7-bug-reporting).
+
 ## Durability at a glance
 
 Every committed command is appended to a re-foldable journal seeded from `{players, ruleset, seed}`, so
