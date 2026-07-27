@@ -89,7 +89,7 @@ P2=<player2 token>
 curl -s $BASE/api/health                                   # {"apiVersion":1,"status":"ok"}
 curl -s $BASE/api/meta            | jq                      # game id, players, ruleset (never any token)
 curl -s $BASE/api/status          | jq                      # {"round":..,"phase":"SETUP","currentPlayer":..}
-curl -s $BASE/api/catalog         | jq '.schemaVersion'     # 31 — the static rules catalog
+curl -s $BASE/api/catalog         | jq '.schemaVersion'     # 34 — the static rules catalog
 ```
 
 ## 4. See what you can legally do

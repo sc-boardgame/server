@@ -85,8 +85,9 @@ This is exactly how M8 combat (skirmish/support/combat-card commands) was absorb
 
 ## Wire format cheat-sheet (`docs/design/03-serialization-codec.md`)
 
-- Envelopes carry `"apiVersion": 1`. Catalog carries `"schemaVersion"` (engine's, currently 31 as
-  of the Iteration 5 M10.2–M11.6 catch-up; it was 16 pre-Iteration-5).
+- Envelopes carry `"apiVersion": 1`. Catalog carries `"schemaVersion"` (engine's, currently 34 as
+  of engine `3298dac` ("Fix catalog error: Zerg base costs 2 mineral, not 1"); it was 31 at the
+  Iteration 5 M10.2–M11.6 catch-up, and 16 pre-Iteration-5).
 - Discriminators are **`@`-prefixed**: `@type` for inbound commands, `@kind` for all other sealed
   unions. (Bare `type`/`kind` collide with real components like `PlaceOrder.type`/`GameEnded.kind`.)
 - Enums → `name()`. `Optional` → value or `null`. `Map` → array of `{"key","value"}` entries.
