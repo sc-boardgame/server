@@ -53,6 +53,15 @@ class CodecContractTest {
      */
     private static final int EVENT_SURFACE_COUNT = 116;
 
+    /**
+     * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
+     * rather than two (the literal and the message) — matching {@link #EVENT_SURFACE_COUNT}'s own
+     * shape. 124 -> 125 with rulesEngine's {@code Rejection.PlanningScheduleExhausted}
+     * (sc-boardgame/rulesEngine#20 / PR #19), picked up by moving {@code .engine-ref} to
+     * {@code 6527e4d}.
+     */
+    private static final int REJECTION_SURFACE_COUNT = 125;
+
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
         Set<String> permitted = simpleNames(Command.class.getPermittedSubclasses());
@@ -113,7 +122,10 @@ class CodecContractTest {
         }
         int count = Rejection.class.getPermittedSubclasses().length;
         System.out.println("[contract] Rejection permitted subtypes = " + count);
-        assertEquals(124, count, "verified Rejection surface count drifted from 124");
+        assertEquals(
+                REJECTION_SURFACE_COUNT,
+                count,
+                "verified Rejection surface count drifted from " + REJECTION_SURFACE_COUNT);
     }
 
     @Test
