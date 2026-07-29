@@ -98,12 +98,12 @@ class CommandCodecRoundTripTest {
                 new Command.PurchaseBuildingOrModule.Upgrade.Module(new ModuleDefId(Race.TERRAN, ModuleType.SUPPLY)),
                 PAYMENT, false));
         // Mobilize.
-        assertRoundTrips(new Command.MoveUnit(PLAYER, ORDER, new UnitId(UNIT_DEF, 3), 4));
-        assertRoundTrips(new Command.TransportUnit(PLAYER, ORDER, new UnitId(UNIT_DEF, 3), ROUTE, 4));
+        assertRoundTrips(new Command.MoveUnit(PLAYER, ORDER, new UnitId(PLAYER, UNIT_DEF, 3), 4));
+        assertRoundTrips(new Command.TransportUnit(PLAYER, ORDER, new UnitId(PLAYER, UNIT_DEF, 3), ROUTE, 4));
         assertRoundTrips(new Command.LiftBase(PLAYER, ORDER, new BaseId(PLAYER, 1), 4));
         assertRoundTrips(new Command.PassMobilizeStep(PLAYER, ORDER));
         // Voluntary destruction.
-        assertRoundTrips(new Command.DestroyUnit(PLAYER, new UnitId(UNIT_DEF, 3)));
+        assertRoundTrips(new Command.DestroyUnit(PLAYER, new UnitId(PLAYER, UNIT_DEF, 3)));
         assertRoundTrips(new Command.DestroyBase(PLAYER, new BaseId(PLAYER, 1)));
         assertRoundTrips(new Command.DestroyTransport(PLAYER, new TransportId(PLAYER, 2)));
         // Regrouping.
@@ -111,11 +111,11 @@ class CommandCodecRoundTripTest {
         assertRoundTrips(new Command.DeclineEventCards(PLAYER));
         assertRoundTrips(new Command.DiscardCombatCards(PLAYER, Set.of(new CardId(7), new CardId(8))));
         // Combat (BATTLE-*/M8).
-        assertRoundTrips(new Command.PairSkirmish(PLAYER, ORDER, new UnitId(UNIT_DEF, 3), new UnitId(UNIT_DEF, 4)));
+        assertRoundTrips(new Command.PairSkirmish(PLAYER, ORDER, new UnitId(PLAYER, UNIT_DEF, 3), new UnitId(PLAYER, UNIT_DEF, 4)));
         assertRoundTrips(new Command.UnpairSkirmish(PLAYER, ORDER, 0));
         assertRoundTrips(new Command.ConfirmArrangement(PLAYER, ORDER));
-        assertRoundTrips(new Command.AssignSupport(PLAYER, ORDER, new UnitId(UNIT_DEF, 5), 1));
-        assertRoundTrips(new Command.UnassignSupport(PLAYER, ORDER, new UnitId(UNIT_DEF, 5)));
+        assertRoundTrips(new Command.AssignSupport(PLAYER, ORDER, new UnitId(PLAYER, UNIT_DEF, 5), 1));
+        assertRoundTrips(new Command.UnassignSupport(PLAYER, ORDER, new UnitId(PLAYER, UNIT_DEF, 5)));
         assertRoundTrips(new Command.ConfirmSupport(PLAYER, ORDER));
         assertRoundTrips(new Command.PlaceStandardCard(PLAYER, ORDER, 0, new CardId(11)));
         assertRoundTrips(new Command.PlaceReinforcementCard(PLAYER, ORDER, 0, new CardId(12)));
@@ -124,20 +124,20 @@ class CommandCodecRoundTripTest {
         assertRoundTrips(new Command.UnplaceCombatCard(PLAYER, ORDER, 0, CombatCardSlot.REINFORCEMENT));
         assertRoundTrips(new Command.ConfirmCardPlacement(PLAYER, ORDER));
         assertRoundTrips(new Command.ResolveSkirmish(PLAYER, ORDER, 0));
-        assertRoundTrips(new Command.ChooseSkirmishTarget(PLAYER, ORDER, 0, new UnitId(UNIT_DEF, 6)));
+        assertRoundTrips(new Command.ChooseSkirmishTarget(PLAYER, ORDER, 0, new UnitId(PLAYER, UNIT_DEF, 6)));
         assertRoundTrips(new Command.Retreat(
-                PLAYER, ORDER, List.of(new UnitId(UNIT_DEF, 3), new UnitId(UNIT_DEF, 4)), Optional.of(ROUTE), 2));
-        assertRoundTrips(new Command.Retreat(PLAYER, ORDER, List.of(new UnitId(UNIT_DEF, 3)), Optional.empty(), 1));
+                PLAYER, ORDER, List.of(new UnitId(PLAYER, UNIT_DEF, 3), new UnitId(PLAYER, UNIT_DEF, 4)), Optional.of(ROUTE), 2));
+        assertRoundTrips(new Command.Retreat(PLAYER, ORDER, List.of(new UnitId(PLAYER, UNIT_DEF, 3)), Optional.empty(), 1));
         // Combat abilities (M9).
         assertRoundTrips(new Command.UseStartOfBattleAbility(PLAYER, ORDER, new CardId(20), PAYMENT));
-        assertRoundTrips(new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.of(new UnitId(UNIT_DEF, 7))));
+        assertRoundTrips(new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.of(new UnitId(PLAYER, UNIT_DEF, 7))));
         assertRoundTrips(new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.empty()));
         assertRoundTrips(new Command.PassStartOfBattleAbilities(PLAYER, ORDER));
-        assertRoundTrips(new Command.ChooseEndOfDestroyUnitsCasualty(PLAYER, ORDER, 0, new UnitId(UNIT_DEF, 8)));
+        assertRoundTrips(new Command.ChooseEndOfDestroyUnitsCasualty(PLAYER, ORDER, 0, new UnitId(PLAYER, UNIT_DEF, 8)));
         assertRoundTrips(new Command.WithdrawCloakedUnit(PLAYER, ORDER, 0, 3));
         assertRoundTrips(new Command.DeclineCloakWithdrawal(PLAYER, ORDER, 0));
-        assertRoundTrips(new Command.UseRecall(PLAYER, ORDER, new UnitId(UNIT_DEF, 9), 2));
-        assertRoundTrips(new Command.ChooseSplashCasualty(PLAYER, ORDER, new UnitId(UNIT_DEF, 10)));
+        assertRoundTrips(new Command.UseRecall(PLAYER, ORDER, new UnitId(PLAYER, UNIT_DEF, 9), 2));
+        assertRoundTrips(new Command.ChooseSplashCasualty(PLAYER, ORDER, new UnitId(PLAYER, UNIT_DEF, 10)));
         // Research & special orders (M10.2/M10.4).
         assertRoundTrips(new Command.DrawResearchCombatCards(PLAYER, ORDER));
         assertRoundTrips(new Command.PassResearchStep(PLAYER, ORDER));
@@ -174,8 +174,8 @@ class CommandCodecRoundTripTest {
      */
     @Test
     void retreatRoundTripsListAndOptionalOfCompositeIds() {
-        UnitId first = new UnitId(UNIT_DEF, 1);
-        UnitId second = new UnitId(UNIT_DEF, 2);
+        UnitId first = new UnitId(PLAYER, UNIT_DEF, 1);
+        UnitId second = new UnitId(PLAYER, UNIT_DEF, 2);
         Command.Retreat withRoute = new Command.Retreat(PLAYER, ORDER, List.of(first, second), Optional.of(ROUTE), 3);
         ObjectNode json = CommandCodec.encode(withRoute);
         assertTrue(json.get("units").isArray(), "a List must encode as a JSON array");
@@ -198,8 +198,8 @@ class CommandCodecRoundTripTest {
      */
     @Test
     void buildUnitDestroysSetRoundTripsOrderInsensitively() {
-        UnitId first = new UnitId(UNIT_DEF, 3);
-        UnitId second = new UnitId(UNIT_DEF, 4);
+        UnitId first = new UnitId(PLAYER, UNIT_DEF, 3);
+        UnitId second = new UnitId(PLAYER, UNIT_DEF, 4);
         Command.BuildUnit withDestroys =
                 new Command.BuildUnit(PLAYER, ORDER, UNIT_DEF, 2, PAYMENT, Set.of(first, second), false);
         ObjectNode json = CommandCodec.encode(withDestroys);
@@ -274,7 +274,7 @@ class CommandCodecRoundTripTest {
     @Test
     void useConsumeOptionalUnitToDestroyRoundTrips() {
         Command.UseConsume withUnit =
-                new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.of(new UnitId(UNIT_DEF, 7)));
+                new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.of(new UnitId(PLAYER, UNIT_DEF, 7)));
         ObjectNode withUnitJson = CommandCodec.encode(withUnit);
         assertTrue(withUnitJson.get("unitToDestroy").isObject(), "a present composite-id Optional encodes as an object");
         assertEquals(withUnit, CommandCodec.decode(withUnitJson));
@@ -333,8 +333,8 @@ class CommandCodecRoundTripTest {
      */
     @Test
     void playEventCardWithRelocateUnitsChoiceRoundTrips() {
-        UnitId firstUnit = new UnitId(UNIT_DEF, 11);
-        UnitId secondUnit = new UnitId(UNIT_DEF, 12);
+        UnitId firstUnit = new UnitId(PLAYER, UNIT_DEF, 11);
+        UnitId secondUnit = new UnitId(PLAYER, UNIT_DEF, 12);
         EventCardId card = new EventCardId(52);
         EventCardResolution.RelocateUnitsChoice resolution = new EventCardResolution.RelocateUnitsChoice(
                 TreePVector.from(List.of(firstUnit, secondUnit)), PLANET, 1);

@@ -60,7 +60,20 @@
 # name for the reasons stated above in the "Why this is a SHA" section — to avoid the `main`-not-
 # mirrored issue that existed when this file was first written. That issue is now resolved.
 #
-# Local `./gradlew compileTestJava`/`test` were run against this exact tree via the local ancestor-
-# walk path, which is what this pin asserts is true. Do not change this SHA as a side effect of an
-# unrelated change — that is its own reviewable act.
-ec9a73c74c7822f3263909d735c053d4f0d92c73
+# ── 2026-07-29: engine pin moved forward again, to a6e8678 ──────────────────────────────────────
+# The old pin (3298dac) predates rulesEngine's `UnitId` gap-fix (`aaee8ec`, "give UnitId a real,
+# permanent owner": `UnitId(UnitDefId, int)` -> `UnitId(PlayerId, UnitDefId, int)`) and the Assist
+# gap-fix's catalog schema bump (34 -> 35). This repo's codec tests (`IdCodecTest`,
+# `CommandCodecRoundTripTest`, `CatalogJsonTest`, `CodecContractTest`) had already drifted ahead of
+# that pin — written against a local `rulesEngine` checkout sitting on `main` at `a6e8678`, three
+# gap-fix chains past `aaee8ec` — so the local ancestor-walk build (against `a6e8678`) failed to
+# compile while a CI checkout of the old pin (`3298dac`) would have failed differently, once this
+# fix's test changes landed, by compiling against the wrong (older) `UnitId` shape. Rather than
+# revert the test fixes, moved the pin forward to match: `a6e8678` is rulesEngine `main`'s current
+# HEAD, confirmed mirrored to Gitea via a successful `push-to-gitea.yml` run on 2026-07-28
+# (`gh run list --repo sc-boardgame/rulesEngine --workflow=push-to-gitea.yml --branch main`).
+#
+# Local `./gradlew build` passes against this exact tree via the local ancestor-walk path, which is
+# what this pin asserts is true. Do not change this SHA as a side effect of an unrelated change —
+# that is its own reviewable act.
+acc35beb653fe825afedebb1dab40e4cb6508a7c

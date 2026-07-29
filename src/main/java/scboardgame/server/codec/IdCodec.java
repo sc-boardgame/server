@@ -28,7 +28,7 @@ import org.pcollections.TreePVector;
  *
  * <p>Decoding is the harder direction — JSON plus a target {@link Type} must be turned back into a
  * concrete value — and is where the id shapes actually bite ({@code OrderId}'s four components, the
- * sealed {@code ResourceCardId}, ids nested inside ids like {@code UnitId(UnitDefId, int)}). The
+ * sealed {@code ResourceCardId}, ids nested inside ids like {@code UnitId(PlayerId, UnitDefId, int)}). The
  * reconstructor here is <b>fully generic</b>: it drives off {@link Class#getRecordComponents()} and
  * {@link Class#getPermittedSubclasses()}, so the very same code reconstructs an id, a nested
  * payload record ({@code Attachment}, the sealed {@code Upgrade}), a {@code List}/{@code Set}/{@code
@@ -40,7 +40,7 @@ import org.pcollections.TreePVector;
  * which is exactly why the reconstructor is generic rather than hand-written):</b> single-scalar
  * ids are {@code PlayerId(String)}, {@code PlanetId(String)}, {@code CardId(int)}, {@code
  * RouteId(int)}, {@code EventCardId(int)}, {@code UnitDefId(String)}, {@code BuildingDefId(String)},
- * {@code PlanetDefId(String)}. Composite ids are {@code UnitId(UnitDefId, int)}, {@code
+ * {@code PlanetDefId(String)}. Composite ids are {@code UnitId(PlayerId, UnitDefId, int)}, {@code
  * BaseId(PlayerId, int)}, {@code TransportId(PlayerId, int)}, {@code ModuleDefId(Race, ModuleType)},
  * {@code OrderId(PlayerId, OrderType, boolean, int)}, {@code RouteEndpoint(PlanetId, Side)}, and the
  * sealed {@code ResourceCardId} ({@code AreaResourceCardId(PlanetId, int)} | {@code

@@ -67,8 +67,8 @@ class IdCodecTest {
     void compositeIdsEncodeAsObjectsAndRoundTrip() {
         // Several of these differ from the phase-doc brief (it listed them as single-component);
         // verified composite against the engine sources, which is why encoding is generic.
-        assertTrue(IdCodec.encode(new UnitId(UNIT_DEF, 3)).isObject(), "UnitId is composite");
-        assertRoundTrips(new UnitId(UNIT_DEF, 3), UnitId.class);
+        assertTrue(IdCodec.encode(new UnitId(PLAYER, UNIT_DEF, 3)).isObject(), "UnitId is composite");
+        assertRoundTrips(new UnitId(PLAYER, UNIT_DEF, 3), UnitId.class);
         assertRoundTrips(new BaseId(PLAYER, 1), BaseId.class);
         assertRoundTrips(new TransportId(PLAYER, 2), TransportId.class);
         assertRoundTrips(new ModuleDefId(Race.TERRAN, engine.state.ModuleType.SUPPLY), ModuleDefId.class);

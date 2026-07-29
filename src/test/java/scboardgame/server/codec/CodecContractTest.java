@@ -113,7 +113,7 @@ class CodecContractTest {
         }
         int count = Rejection.class.getPermittedSubclasses().length;
         System.out.println("[contract] Rejection permitted subtypes = " + count);
-        assertEquals(119, count, "verified Rejection surface count drifted from 119");
+        assertEquals(124, count, "verified Rejection surface count drifted from 124");
     }
 
     @Test
