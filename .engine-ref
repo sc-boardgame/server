@@ -76,4 +76,4 @@
 # Local `./gradlew build` passes against this exact tree via the local ancestor-walk path, which is
 # what this pin asserts is true. Do not change this SHA as a side effect of an unrelated change —
 # that is its own reviewable act.
-acc35beb653fe825afedebb1dab40e4cb6508a7c
+3dcf2160341efda772b87531b95b58a0b8fb2f95
