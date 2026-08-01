@@ -143,9 +143,9 @@ class CommandCodecRoundTripTest {
         assertRoundTrips(new Command.PassResearchStep(PLAYER, ORDER));
         assertRoundTrips(new Command.PurchaseTechnology(PLAYER, ORDER, "terran_missile_pods", PAYMENT));
         assertRoundTrips(new Command.ChooseSpecialResearchCapability(
-                PLAYER, ORDER, SpecialResearchCapability.DRAW_EVENT_CARD));
+                PLAYER, ORDER, SpecialResearchCapability.DRAW_EVENT_CARD, Optional.empty()));
         assertRoundTrips(new Command.ChooseSpecialResearchCapability(
-                PLAYER, ORDER, SpecialResearchCapability.TECH_CARD_TO_HAND));
+                PLAYER, ORDER, SpecialResearchCapability.TECH_CARD_TO_HAND, Optional.of(new CardId(43))));
         // Event-card effects (M11.1-M11.6).
         assertRoundTrips(new Command.UseEventCardStartOfBattleAbility(PLAYER, ORDER, new EventCardId(30)));
         assertRoundTrips(new Command.UseRetreatEventCard(PLAYER, ORDER, new EventCardId(31), 1));
