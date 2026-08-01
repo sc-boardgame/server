@@ -58,9 +58,15 @@ class CodecContractTest {
      * rather than two (the literal and the message) — matching {@link #EVENT_SURFACE_COUNT}'s own
      * shape. 124 -> 125 with rulesEngine's {@code Rejection.PlanningScheduleExhausted}
      * (sc-boardgame/rulesEngine#20 / PR #19), picked up by moving {@code .engine-ref} to
-     * {@code 6527e4d}.
+     * {@code 6527e4d}. 125 -> 127 picked up by moving {@code .engine-ref} to {@code 7794f23}
+     * (rulesEngine {@code main}), which carries two independent gap-fixes each adding one variant:
+     * {@code Rejection.InvalidTechCardChoice} ({@code 1b171ae}, closes rulesEngine issue #16 —
+     * {@code Command.ChooseSpecialResearchCapability} gained an {@code Optional<CardId> card}
+     * naming which purchased Technology copy moves to hand for {@code TECH_CARD_TO_HAND}) and
+     * {@code Rejection.NoStandardCombatCardRemaining} ({@code 22e273e}, an {@code RCH_BG_080}
+     * gap-fix for a Combat-card draw+discard pool that ran out entirely).
      */
-    private static final int REJECTION_SURFACE_COUNT = 125;
+    private static final int REJECTION_SURFACE_COUNT = 127;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
