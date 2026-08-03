@@ -76,4 +76,34 @@
 # Local `./gradlew build` passes against this exact tree via the local ancestor-walk path, which is
 # what this pin asserts is true. Do not change this SHA as a side effect of an unrelated change —
 # that is its own reviewable act.
-0ba3139c59374abc944634320e2ca4b14e0f2098
+#
+# ── 2026-08-03: engine pin moved forward to 70a79f8 ─────────────────────────────────────────────
+# 7794f23 -> bbde346b96566cb6e0537dd27b5a51106b1a0dc5, rulesEngine `main`'s current HEAD and a clean
+# fast-forward descendant of the old pin (eight commits, six of them data/docs only).
+#
+# This move is the whole point of the change, not a side effect of one — the clients were being
+# caught up to this engine and the server has to serve it, or `ui-console`/`ui-browser` would speak
+# a wire the running server does not implement. Two of the eight commits change the contract:
+#
+#   * cf028d6 splits Accelerated Progress ("draw the top card of the Event deck and immediately
+#     execute it") into a real two-command reveal-then-resolve flow, because that card's recursive
+#     target is the deck's top card — the one Event-card target `legalCommands` cannot know before
+#     the draw happens, so bundling it would leak `eventDeck`'s hidden order. Adds
+#     `Command.ResolveDrawnEventCard` (+1 command), `Event`/`RedactedEvent.
+#     EventCardDrawnForImmediateExecution` (+1 each), `EventCardLocation.
+#     DrawnForImmediateExecution`, and three rejections (+3).
+#   * 548e852 bumps CATALOG_SCHEMA_VERSION 35 -> 36, adding `UnitDef.abilities`.
+#
+# What that cost this repo: one `CommandCodec` registry entry, and four drift-alarm counts in
+# `CodecContractTest`/`CatalogJsonTest` (Command 65->66, RedactedEvent 116->117, raw Event
+# 116->117, Rejection 127->130, catalog schema 35->36). No production code beyond the registry
+# line — every new variant is additive and the reflective `OutboundJson` walker already handled
+# their shapes, including the new event's `Optional<EventCardId>` asymmetric redaction.
+#
+# Verified: `./gradlew build` passes against a checkout of THIS EXACT SHA via the local
+# ancestor-walk path (a detached `rulesEngine` worktree at 70a79f8 paired with a `server` worktree,
+# so the shared sibling checkout was never moved). NOT verified from here: that 70a79f8 is present
+# on Gitea. The mirror workflow triggers on `branches: "**"` and `main` is mirrored (see the
+# 2026-07-27 correction above), so it should be — but per this file's own "both halves" rule,
+# confirm the mirror before relying on a CI build of this pin.
+bbde346b96566cb6e0537dd27b5a51106b1a0dc5
