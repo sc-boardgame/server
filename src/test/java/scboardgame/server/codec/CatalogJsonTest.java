@@ -23,8 +23,14 @@ class CatalogJsonTest {
         String json = CatalogJson.toJson(catalog);
         JsonNode root = assertDoesNotThrow(() -> OutboundJson.mapper().readTree(json));
         assertEquals(CatalogExporter.CATALOG_SCHEMA_VERSION, root.get("schemaVersion").intValue());
-        assertEquals(35, root.get("schemaVersion").intValue(), "engine catalog schema version is 35");
-        assertEquals(35, CatalogJson.SCHEMA_VERSION);
+        // 35 -> 36 picked up by moving `.engine-ref` to 70a79f8: rulesEngine 548e852 adds
+        // `UnitDef.abilities`, a unit's OWN printed unconditional traits (Ability.Innate) as
+        // opposed to the ones a Combat card or module grants it — non-empty for exactly one
+        // base-game unit, Terran's Science Vessel and its KEY-BG-040 Detector. The literal is
+        // asserted alongside the engine constant on purpose: without it, a schema bump would
+        // silently satisfy the first assertion and this test would stop being a drift alarm.
+        assertEquals(36, root.get("schemaVersion").intValue(), "engine catalog schema version is 36");
+        assertEquals(36, CatalogJson.SCHEMA_VERSION);
     }
 
     @Test

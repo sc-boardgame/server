@@ -37,7 +37,7 @@ import org.junit.jupiter.api.Test;
  * writing, 40/70/80 at engine M8, 48/83/94 at engine M9, 48/83/96 at engine M10.1; this is the
  * drift the alarm was built to catch). These are asserted so a silent engine change is loud.
  *
- * <p><b>Raw {@code Event} = 83, added by persistence P2 task 1.</b> Before P2 the alarm covered
+ * <p><b>Raw {@code Event} (see {@link #EVENT_SURFACE_COUNT}), added by persistence P2 task 1.</b> Before P2 the alarm covered
  * {@code Command}, {@code RedactedEvent} and {@code Rejection} but <em>not</em> raw {@code Event},
  * because nothing ever handed the serializer one — the redaction boundary always intervened. P2's
  * {@code PostgresJournal} stores raw events, putting {@code OutboundJson.encode(Event)} on the
@@ -47,11 +47,18 @@ class CodecContractTest {
 
     /**
      * Measured, not guessed — see {@link #outboundJsonCanSerializeEveryRawEventVariant()}. Equal to
-     * {@code RedactedEvent}'s 116 today because redaction is currently variant-preserving (one
+     * {@code RedactedEvent}'s 117 today because redaction is currently variant-preserving (one
      * redacted counterpart per raw event); that is an observation, not a guarantee, which is exactly
      * why the two are asserted independently rather than one being derived from the other.
+     *
+     * <p>116 -&gt; 117 picked up by moving {@code .engine-ref} to {@code 70a79f8}: rulesEngine
+     * {@code cf028d6} splits Accelerated Progress into a two-command reveal-then-resolve flow and
+     * adds {@code Event.EventCardDrawnForImmediateExecution(PlayerId, EventCardId)} for the draw
+     * half. Its redacted counterpart carries the same asymmetric shape {@code
+     * EventCardsRevealedToOwner} already uses — an {@code Optional<EventCardId>} present only for
+     * the drawer — which the reflective walker already handles, so this is a count bump only.
      */
-    private static final int EVENT_SURFACE_COUNT = 116;
+    private static final int EVENT_SURFACE_COUNT = 117;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -65,8 +72,16 @@ class CodecContractTest {
      * naming which purchased Technology copy moves to hand for {@code TECH_CARD_TO_HAND}) and
      * {@code Rejection.NoStandardCombatCardRemaining} ({@code 22e273e}, an {@code RCH_BG_080}
      * gap-fix for a Combat-card draw+discard pool that ran out entirely).
+     *
+     * <p>127 -&gt; 130 picked up by moving {@code .engine-ref} to {@code 70a79f8}, all three from
+     * rulesEngine {@code cf028d6}'s Accelerated Progress split: {@code
+     * RecursiveEventCardResolutionMustBeResolvedFirst} (an ordinary {@code PlayEventCard}/{@code
+     * DeclineEventCards} while a drawn card is still unresolved), {@code
+     * NoRecursiveEventCardResolutionPending} (a {@code ResolveDrawnEventCard} naming a card you do
+     * not owe), and {@code EventDeckExhausted} (defensive — no base-game mechanic reshuffles the
+     * Event deck, so the engine's own Javadoc calls it presently unreachable).
      */
-    private static final int REJECTION_SURFACE_COUNT = 127;
+    private static final int REJECTION_SURFACE_COUNT = 130;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
@@ -79,7 +94,10 @@ class CodecContractTest {
         Set<String> stale = uncovered(CommandCodec.registeredTypes(), permitted);
         assertTrue(stale.isEmpty(), "CommandCodec registers a command the engine no longer defines: " + stale);
         System.out.println("[contract] Command permitted subtypes = " + permitted.size());
-        assertEquals(65, permitted.size(), "verified Command surface count drifted from 65");
+        // 65 -> 66 with rulesEngine cf028d6's `Command.ResolveDrawnEventCard`, picked up by moving
+        // `.engine-ref` to 70a79f8. See CommandCodec's own registry comment for why it is a plain
+        // registry entry and nothing more.
+        assertEquals(66, permitted.size(), "verified Command surface count drifted from 66");
     }
 
     @Test
@@ -90,7 +108,8 @@ class CodecContractTest {
         }
         int count = RedactedEvent.class.getPermittedSubclasses().length;
         System.out.println("[contract] RedactedEvent permitted subtypes = " + count);
-        assertEquals(116, count, "verified RedactedEvent surface count drifted from 116");
+        // 116 -> 117: `RedactedEvent.EventCardDrawnForImmediateExecution` — see EVENT_SURFACE_COUNT.
+        assertEquals(117, count, "verified RedactedEvent surface count drifted from 117");
     }
 
     /**

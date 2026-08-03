@@ -104,6 +104,12 @@ public final class CommandCodec {
         // Regrouping (REGR-*).
         register(registry, Command.PlayEventCard.class);
         register(registry, Command.DeclineEventCards.class);
+        // Accelerated Progress's second half (rulesEngine cf028d6). The engine no longer resolves a
+        // mid-turn Event-card draw inside the `PlayEventCard` that triggered it: it draws, parks the
+        // card at `EventCardLocation.DrawnForImmediateExecution`, and only this command finishes
+        // executing it. Nothing special for the codec — `resolutions` is the same
+        // `Map<EventCardId, EventCardResolution>` shape `PlayEventCard` already round-trips.
+        register(registry, Command.ResolveDrawnEventCard.class);
         register(registry, Command.DiscardCombatCards.class);
         // Combat (BATTLE-*/M8).
         register(registry, Command.PairSkirmish.class);
