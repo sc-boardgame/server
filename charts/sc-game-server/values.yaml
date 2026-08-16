@@ -166,10 +166,29 @@ writableVolumes:
   tmp:
     sizeLimit: 64Mi
 
+# ── Resources ────────────────────────────────────────────────────────────────────────────────
+# REQUESTS ARE A RESERVATION, AND ON A SINGLE NODE THE RESERVATION IS THE FLEET SIZE. The
+# scheduler subtracts `requests` from allocatable whether or not the process ever uses it, so
+# an over-sized request buys nothing and costs a seat. Measured on example.com across ten games
+# aged from minutes to 19 days, a game server sits at **1-2m CPU and 121-188Mi RSS** — an idle
+# JVM holding a folded journal and an SSE feed. The original 100m/512Mi was a guess made before
+# there was anything to measure; it capped the node at ~24 games, which is how the fleet ran
+# into `exceeded quota: sc-games-quota` rather than into any real resource.
+#
+# 20m/256Mi is ~10x observed CPU and ~1.4x observed peak RSS, and it is what makes 100 concurrent
+# games arithmetically possible on one node: 100 x 20m = 2 CPU and 100 x 256Mi = 25Gi, against
+# roughly 2.4 CPU and 44Gi of request headroom left after every other namespace on the SNO.
+# Keep requests and `manager/deploy/platform/namespace.yaml`'s ResourceQuota in step — that
+# quota is sized as (games x these numbers) and is the guard rail that fires first.
+#
+# LIMITS ARE DELIBERATELY UNCHANGED. The image's JAVA_OPTS derives max heap from 75% of the
+# **memory limit**, so trimming the limit silently shrinks the heap and a long journal fold
+# starts OOM-ing at resume — the one failure this chart's startup probe is built to avoid.
+# Limits stay a burst ceiling, not a reservation; the node overcommits them on purpose.
 resources:
   requests:
-    cpu: 100m
-    memory: 512Mi
+    cpu: 20m
+    memory: 256Mi
   limits:
     cpu: "1"
     memory: 1Gi
