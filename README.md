@@ -105,6 +105,47 @@ Once it's up:
 - `docker compose down && docker compose up` keeps your data — it lives in the `pgdata` named
   volume, not in the container's writable layer. `docker compose down -v` deletes it.
 
+### Playing with Brood War
+
+By default Compose runs the **base game** — `Bootstrap.twoPlayerBaseGame`, no expansion, no
+variants. To play the *Brood War* expansion instead, set one variable in `.env` and recreate the
+service:
+
+```bash
+echo 'SCBG_BROODWAR=true' >> .env
+docker compose up -d --force-recreate server
+```
+
+`docker-compose.yml` assembles that into the `SCBG_RULESET` JSON the server actually reads (the
+same shape `POST /admin/bootstrap` accepts and the Helm chart's `game.ruleset` renders), so you
+never hand-write it. Variants ride along on the same switch:
+
+```ini
+SCBG_BROODWAR=true
+SCBG_VARIANTS='"LARGER_GALAXY","TEAM_PLAY"'
+```
+
+`SCBG_VARIANTS` holds JSON array *elements* — each `engine.state.Variant` name double-quoted, the
+whole value single-quoted so `.env`'s parser keeps the commas.
+
+Three things worth knowing:
+
+- **`SCBG_BROODWAR` is the switch for the whole block.** Setting it at all — to `true` or to
+  `false` — moves the container off the built-in default game and onto an explicitly configured
+  one. Leave it unset and nothing changes.
+- **Roster and seed get pinned with it.** `GameConfig` requires `SCBG_PLAYERS`, `SCBG_RULESET` and
+  `SCBG_SEED` to be set together, so Compose defaults the first and last to `player1,player2` and
+  `0` as soon as `SCBG_BROODWAR` appears. The seed is *fixed*, so every fresh start deals the same
+  galaxy — set `SCBG_SEED` yourself for a different one. Setting `SCBG_PLAYERS` or `SCBG_SEED`
+  *without* `SCBG_BROODWAR` is the one combination that fails, with a "partial game configuration"
+  error naming all three.
+- **A typo fails startup, loudly.** Anything that is not a JSON boolean, or a name that is not a
+  real `Variant`, is rejected by name at boot rather than quietly dealing a base game.
+
+Changing the ruleset only affects games this container *provisions*. A game pinned with
+`SCBG_GAME_ID` is folded from its journal, whose header already records the ruleset it was created
+with — flipping `SCBG_BROODWAR` will not convert an existing game.
+
 ## Run on Kubernetes
 
 The server also ships as a **Helm chart**, [`charts/sc-game-server`](charts/sc-game-server) — one
