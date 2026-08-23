@@ -154,6 +154,60 @@ public final class CommandCodec {
         register(registry, Command.UseUnexpectedAction.class);
         register(registry, Command.DeclineUnexpectedAction.class);
         register(registry, Command.UseDoubleTime.class);
+        // ── Brood War (engine BW1-BW10, `.engine-ref` 70a79f8 -> 0e05081) ───────────────────────
+        // 66 -> 99. Every variant below is additive: none needed a new IdCodec branch, because
+        // each one is built from ids/enums/sealed unions/pcollections the generic reconstructor
+        // already covers. The genuinely new *shapes* it reaches through are all records or sealed
+        // interfaces — `LeadershipCardId(Faction, Stage, int)`, `GuardTokenId(PlayerId, int)`,
+        // `HeroRetaliationTarget`, `LeadershipCardResolution`, `CollateralDamageChoice`,
+        // `Map<ResourceType, Integer>` — i.e. exactly the four categories `IdCodec.decodeClass`
+        // enumerates. See CodecContractTest for the drift counts this move carries.
+        //
+        // Leadership cards (BW3): the simultaneous secret Stage-I/Stage-II choice.
+        register(registry, Command.ChooseLeadershipCard.class);
+        // Leadership-card-held units (BW3.9/BW3.11: Covert Operations, Conclave Fleet).
+        register(registry, Command.BuildUnitOntoLeadershipCard.class);
+        register(registry, Command.MoveUnitsFromLeadershipCard.class);
+        register(registry, Command.UseConclaveFleetReaction.class);
+        // Order-reveal reaction window (Decision D12): the generic decline plus Maelstrom's use.
+        register(registry, Command.DeclineOrderRevealReaction.class);
+        register(registry, Command.UseMaelstromReaction.class);
+        // Board installations (BW4: The Overmind, Warp Gate, Storage Facilities).
+        register(registry, Command.PlaceInstallation.class);
+        register(registry, Command.UseWarpGateRelocation.class);
+        register(registry, Command.DeclineWarpGateRelocation.class);
+        // Regrouping-phase Leadership effects (BW3.8/BW3.10: resource tokens, undepletion).
+        register(registry, Command.ChooseRegroupingResourceTokens.class);
+        register(registry, Command.UndepleteResourceCards.class);
+        // The Defend order & guard tokens (BW6).
+        register(registry, Command.UseDefendOrder.class);
+        register(registry, Command.MoveUnitForDefend.class);
+        register(registry, Command.TransportUnitForDefend.class);
+        register(registry, Command.PassDefendMoveUnits.class);
+        register(registry, Command.UseGuardToken.class);
+        // The three new modules (BW7: Defensive, Assist, Offensive). Assist and Offensive are
+        // flags on existing commands (`TransportUnit.useOffensiveModule`), not variants of their
+        // own; only the Defensive module's swap is a command.
+        register(registry, Command.UseDefensiveModule.class);
+        // New combat keywords (BW8/BW9): Collateral Damage, forced destroy, Recharge, Infest
+        // Command Center.
+        register(registry, Command.ChooseCollateralDamageTarget.class);
+        register(registry, Command.ChooseForcedDestroyTarget.class);
+        register(registry, Command.ChooseStartOfBattleForcedDestroyTarget.class);
+        register(registry, Command.UseRecharge.class);
+        register(registry, Command.DeclineRecharge.class);
+        register(registry, Command.UseInfestCommandCenterSwap.class);
+        register(registry, Command.DeclineInfestCommandCenterSwap.class);
+        // Heroes & Stage II Leadership cards (BW10).
+        register(registry, Command.PlaceHero.class);
+        register(registry, Command.RespawnHero.class);
+        register(registry, Command.DeclineHeroRespawn.class);
+        register(registry, Command.ChooseHeroRetaliationTarget.class);
+        register(registry, Command.DeclineHeroRetaliation.class);
+        register(registry, Command.ResearchFreeHeroTechnology.class);
+        register(registry, Command.DeclineFreeHeroTechnology.class);
+        register(registry, Command.SearchCombatDeck.class);
+        register(registry, Command.UseHeroStartOfBattleAbility.class);
         return Collections.unmodifiableMap(registry);
     }
 

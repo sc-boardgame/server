@@ -212,7 +212,7 @@ The engine ships typed Java values with **no wire format**; the server owns the 
   inside `EventCardResolution.PurchaseBuildingOrModuleChoice.upgrade` — the same type, same `@kind`
   tagging, same codec, at two different nesting depths in the wire tree.
 
-The 65 valid inbound `@type` values are exactly the `Command` variant names from the
+The 99 valid inbound `@type` values are exactly the `Command` variant names from the
 [engine reference §3](../../rulesEngine/docs/api-reference.md#3-commands-client--engine-input):
 `ChooseFaction`, `PlacePlanet`, `PlaceBase`, `DeclineBasePlacement`, `PlaceZAxisRoute`,
 `PlaceStartingForces`, `PlaceOrder`, `RevealOrder`, `ExecuteOrder`, `TakeEventCardOption`,
@@ -251,13 +251,71 @@ and
 
 > Engine M10.1 added a trailing `destroys` field (`Set<UnitId>`, a tech-required unit's build-time
 > destroy cost) to `BuildUnit` — `{"@type":"BuildUnit","player":...,"order":...,"unit":...,
-> "areaIndex":...,"payment":[...],"destroys":[...]}` — encoded/decoded generically like any other
+> "areaIndex":...,"payment":{...},"destroys":[...]}` — encoded/decoded generically like any other
 > `Set` (§4 value encoding rules below); no new command variant.
 >
 > Engine M10.2–M10.4 added a trailing `special`/`useSpecialDiscount` boolean to `PlaceOrder`,
 > `BuildWorkers`, `BuildTransport`, `BuildUnit`, `BuildBase`, and `PurchaseBuildingOrModule` (whether
 > the command claims the special order's own discount/branch) — again a field change, not a new
 > variant, encoded/decoded generically like any other `boolean`.
+
+### Brood War (engine BW1–BW10, pin `70a79f8` → `0e05081`)
+
+The engine's Brood War arc added **33** command variants (66 → 99), **56** event variants
+(117 → 173), **61** rejection variants (130 → 191), and bumped the catalog schema **36 → 65**. The
+codecs needed no new machinery: every new field type is an id record, an enum, a sealed union, an
+`Optional`, or a pcollection — the four categories `IdCodec.decodeClass` already enumerates — so
+the whole server-side cost was 33 `CommandCodec` registry lines and the drift-alarm numbers.
+
+**The one breaking wire change: `payment`.** Engine `c4e7869` (BW2) wrapped the bare
+`Map<ResourceCardId, Integer>` in `engine.command.Payment`, a record pairing the worker assignment
+with a `Map<ResourceType, Integer>` of mineral/gas resource tokens to discard alongside it
+(`RES-BW-105`). `Payment` is a plain record, not a sealed variant, so it carries **no** `@kind`:
+
+```json
+"payment": { "workers": [ { "key": …, "value": 1 } ], "tokens": [ { "key": "MINERAL", "value": 2 } ] }
+```
+
+This affects all seven purchase commands — `BuildWorkers`, `BuildTransport`, `BuildUnit`,
+`BuildBase`, `PurchaseBuildingOrModule`, `PurchaseTechnology`, `UseStartOfBattleAbility`,
+`UseIndustrialStrategy` — plus `EventCardResolution.PurchaseBuildingOrModuleChoice` /
+`PurchaseTechnologyChoice`. A client still sending the bare array now gets a `400`. Under the base
+ruleset `tokens` is always `[]`, but it is never omitted.
+
+**Two existing commands grew fields**, both encoded generically and both defaulted by an engine
+convenience constructor:
+
+- `ExecuteOrder` → `starEffectiveType` (`OrderType | null`) and `starTreatAsSpecial` (`boolean`),
+  meaningful only for Mengsk's Star order (`OrderType.STAR`, granted by the Stage I Leadership card
+  *The Sons Of Korhal*) and refused as unexpected on any other order type.
+- `TransportUnit` → `useOffensiveModule` (`boolean`), the Offensive module's Limited-Orbital-Defense
+  override (`MOD-BW-140`).
+
+**New nested unions on the inbound surface**, all `@kind`-tagged like `Upgrade`:
+`LeadershipCardResolution` (carried by `ChooseLeadershipCard.resolution`, an `Optional` of a sealed
+union — the first of its kind inbound), `HeroRetaliationTarget`
+(`ChooseHeroRetaliationTarget.target`), and `CollateralDamageChoice`
+(`ChooseCollateralDamageTarget.choice`, whose three branches are component-less and therefore
+encode as `{"@kind":"DestroyBase"}` and friends, exactly like `GainConquestPointChoice`).
+
+**New composite ids**: `LeadershipCardId {faction, stage, index}`, `GuardTokenId {owner, index}`,
+`InstallationId {owner, type, index}` — all three have more than one component, so the scalar-unwrap
+rule does not apply and they stay structured objects.
+
+The 33 new `@type` values, by engine milestone:
+
+| Milestone | Commands |
+| --- | --- |
+| BW3 Leadership framework | `ChooseLeadershipCard`, `BuildUnitOntoLeadershipCard`, `MoveUnitsFromLeadershipCard`, `UseConclaveFleetReaction`, `DeclineOrderRevealReaction`, `UseMaelstromReaction`, `ChooseRegroupingResourceTokens`, `UndepleteResourceCards` |
+| BW4 Board installations | `PlaceInstallation`, `UseWarpGateRelocation`, `DeclineWarpGateRelocation` |
+| BW6 Defend order & guard tokens | `UseDefendOrder`, `MoveUnitForDefend`, `TransportUnitForDefend`, `PassDefendMoveUnits`, `UseGuardToken` |
+| BW7 New modules | `UseDefensiveModule` (Assist and Offensive are flags on existing commands, not variants) |
+| BW8/BW9 New combat keywords | `ChooseCollateralDamageTarget`, `ChooseForcedDestroyTarget`, `ChooseStartOfBattleForcedDestroyTarget`, `UseRecharge`, `DeclineRecharge`, `UseInfestCommandCenterSwap`, `DeclineInfestCommandCenterSwap` |
+| BW10 Heroes & Stage II Leadership | `PlaceHero`, `RespawnHero`, `DeclineHeroRespawn`, `ChooseHeroRetaliationTarget`, `DeclineHeroRetaliation`, `ResearchFreeHeroTechnology`, `DeclineFreeHeroTechnology`, `SearchCombatDeck`, `UseHeroStartOfBattleAbility` |
+
+None of these is gated by the server: the ruleset is the engine's business, and a Brood War command
+sent into a base-game game is refused by the engine with `Rejection.ComponentNotAvailableUnderRuleset`
+(or the relevant "no such choice is pending" guard), a `422`, never a codec `400`.
 >
 > **Engine M11 introduced the first inbound `org.pcollections`-typed fields**: `PlayEventCard.cards`
 > (`PVector<EventCardId>`, replacing the old single `EventCardId card`) and `UseSpecializedStrategy.
@@ -304,7 +362,7 @@ Single-field: `{"@type":"DeclineEventCards","player":"player1"}`.
   "player": "player1",
   "order": { "owner": "player1", "type": "MOBILIZE", "special": false, "index": 0 },
   "upgrade": { "@kind": "Building", "id": "terran_barracks" },
-  "payment": [ { "key": { "@kind": "AreaResourceCardId", "planet": "char", "areaIndex": 0 }, "value": 1 } ],
+  "payment": { "workers": [ { "key": { "@kind": "AreaResourceCardId", "planet": "char", "areaIndex": 0 }, "value": 1 } ], "tokens": [] },
   "useSpecialDiscount": false }
 ```
 

@@ -4,19 +4,31 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import engine.catalog.BuildingDefId;
 import engine.catalog.Faction;
+import engine.catalog.InstallationDefId;
 import engine.catalog.ModuleDefId;
+import engine.catalog.PlanetDefId;
 import engine.catalog.Race;
+import engine.catalog.ResourceType;
 import engine.catalog.Side;
+import engine.catalog.Stage;
 import engine.catalog.UnitDefId;
+import engine.command.CollateralDamageChoice;
 import engine.command.Command;
 import engine.command.EventCardResolution;
+import engine.command.Payment;
 import engine.state.BaseId;
 import engine.state.CardId;
 import engine.state.CombatCardSlot;
 import engine.state.EventCardId;
+import engine.state.GuardTokenId;
+import engine.state.HeroRetaliationTarget;
+import engine.state.InstallationId;
+import engine.state.LeadershipCardId;
+import engine.state.LeadershipCardResolution;
 import engine.state.ModuleType;
 import engine.state.OrderId;
 import engine.state.OrderType;
@@ -52,9 +64,21 @@ class CommandCodecRoundTripTest {
     private static final UnitDefId UNIT_DEF = new UnitDefId("terran_marine");
     private static final OrderId ORDER = new OrderId(PLAYER, OrderType.MOBILIZE, false, 0);
     private static final RouteId ROUTE = new RouteId(5);
-    private static final Map<ResourceCardId, Integer> PAYMENT = Map.of(
+    private static final UnitId UNIT = new UnitId(PLAYER, UNIT_DEF, 0);
+    private static final Map<ResourceCardId, Integer> WORKER_ASSIGNMENT = Map.of(
             new ResourceCardId.AreaResourceCardId(PLANET, 2), 1,
             new ResourceCardId.PermanentResourceId(PLAYER, 3), 2);
+
+    /**
+     * The ordinary base-game payment shape: workers only, no resource tokens. Engine {@code
+     * c4e7869} (BW2) wrapped the bare {@code Map<ResourceCardId, Integer>} every purchase command
+     * used to carry in {@code engine.command.Payment}, which pairs it with a {@code
+     * Map<ResourceType, Integer>} of mineral/gas tokens to discard alongside it ({@code
+     * RES-BW-105}). The convenience constructor used here leaves {@code tokens} empty, so this
+     * constant means exactly what {@code PAYMENT} meant before — see {@link
+     * #paymentCarriesResourceTokensBothWays()} for the Brood War half.
+     */
+    private static final Payment PAYMENT = new Payment(WORKER_ASSIGNMENT);
 
     private static void assertRoundTrips(Command command) {
         ObjectNode json = CommandCodec.encode(command);
@@ -244,29 +268,62 @@ class CommandCodecRoundTripTest {
         assertEquals(command, CommandCodec.decode(json));
     }
 
+    /**
+     * The purchase payment's wire shape after engine {@code c4e7869} (BW2): {@code payment} is no
+     * longer the bare worker map but an {@code engine.command.Payment} <em>object</em> with two
+     * map-valued components, {@code workers} and {@code tokens} — each still an array of
+     * {@code {"key":…,"value":…}} entries, since {@code Payment} is a plain record and not a sealed
+     * variant (so it carries no {@code @kind} either). Clients that used to send
+     * {@code "payment": [...]} must now send {@code "payment": {"workers": [...], "tokens": []}}.
+     */
     @Test
-    void purchasePaymentMapEncodesAsArrayOfEntries() {
+    void purchasePaymentEncodesAsAnObjectWithWorkerAndTokenEntryArrays() {
         Command command = new Command.BuildWorkers(PLAYER, ORDER, 3, PAYMENT, false);
         ObjectNode json = CommandCodec.encode(command);
-        assertTrue(json.get("payment").isArray(), "a Map must encode as an array of {key,value} entries");
-        assertEquals(2, json.get("payment").size());
-        assertTrue(json.get("payment").get(0).has("key") && json.get("payment").get(0).has("value"));
+        JsonNode payment = json.get("payment");
+        assertTrue(payment.isObject(), "Payment is a record — it must encode as an object, not an array");
+        assertTrue(!payment.has(OutboundJson.KIND_KEY), "Payment is not a sealed variant — no @kind tag");
+        assertTrue(payment.get("workers").isArray(), "a Map must encode as an array of {key,value} entries");
+        assertEquals(2, payment.get("workers").size());
+        assertTrue(payment.get("workers").get(0).has("key") && payment.get("workers").get(0).has("value"));
+        assertTrue(payment.get("tokens").isArray());
+        assertEquals(0, payment.get("tokens").size(), "the base-game shape carries no resource tokens");
+        assertEquals(command, CommandCodec.decode(json));
+    }
+
+    /**
+     * The Brood War half of the same field ({@code RES-BW-105}): mineral/gas resource tokens
+     * discarded alongside the worker assignment. The keys are {@code ResourceType} enum names, so
+     * the entry array's {@code key} is a bare string rather than an id object — the one shape
+     * difference from {@code workers}.
+     */
+    @Test
+    void paymentCarriesResourceTokensBothWays() {
+        Payment withTokens = new Payment(WORKER_ASSIGNMENT, Map.of(ResourceType.MINERAL, 2));
+        Command command = new Command.BuildWorkers(PLAYER, ORDER, 3, withTokens, false);
+        ObjectNode json = CommandCodec.encode(command);
+        JsonNode tokens = json.get("payment").get("tokens");
+        assertEquals(1, tokens.size());
+        assertEquals("MINERAL", tokens.get(0).get("key").textValue());
+        assertEquals(2, tokens.get(0).get("value").intValue());
+        assertEquals(command, CommandCodec.decode(json));
     }
 
     /**
      * {@link Command.UseStartOfBattleAbility} (M9.5) combines a {@code CardId} scalar-id field
-     * ({@code ability}) with the same {@code Map<ResourceCardId, Integer>} payment shape {@code
+     * ({@code ability}) with the same {@code engine.command.Payment} shape {@code
      * BuildWorkers}/{@code PurchaseBuildingOrModule} already exercise — both decode through the
      * fully generic {@link IdCodec} reconstructor with no new code, which this pins explicitly.
      */
     @Test
-    void useStartOfBattleAbilityEncodesAbilityIdAndPaymentMap() {
+    void useStartOfBattleAbilityEncodesAbilityIdAndPayment() {
         Command.UseStartOfBattleAbility command =
                 new Command.UseStartOfBattleAbility(PLAYER, ORDER, new CardId(20), PAYMENT);
         ObjectNode json = CommandCodec.encode(command);
         assertEquals(20, json.get("ability").intValue(), "CardId is a scalar-unwrap id");
-        assertTrue(json.get("payment").isArray(), "a Map must encode as an array of {key,value} entries");
-        assertEquals(2, json.get("payment").size());
+        assertTrue(json.get("payment").get("workers").isArray(),
+                "a Map must encode as an array of {key,value} entries");
+        assertEquals(2, json.get("payment").get("workers").size());
         assertEquals(command, CommandCodec.decode(json));
     }
 
@@ -460,6 +517,217 @@ class CommandCodecRoundTripTest {
     void extraFieldIsRejected() {
         assertThrows(DecodeError.class, () -> CommandCodec.decode(
                 "{\"@type\":\"DeclineEventCards\",\"player\":\"player1\",\"bogus\":true}"));
+    }
+
+    // ── Brood War (engine BW1-BW10, `.engine-ref` 70a79f8 -> 0e05081) ─────────────────────────
+    //
+    // The 33 new commands needed no codec code at all — CodecContractTest already proves the
+    // registry covers every one of them. What is worth pinning here is the handful of genuinely
+    // NEW field *shapes* they reach through, because those are the places where "the generic
+    // reconstructor already handles it" is a claim rather than an observation.
+
+    private static final LeadershipCardId LEADERSHIP_CARD = new LeadershipCardId(Faction.MENGSK, Stage.I, 3);
+
+    /**
+     * {@code LeadershipCardId(Faction, Stage, int)} is a <em>composite</em> id — three components,
+     * so the scalar-unwrap rule does not apply and it stays a structured object with its enum
+     * components as names. Same class as {@code OrderId}, which the base game already exercises.
+     */
+    @Test
+    void chooseLeadershipCardEncodesTheCompositeCardIdAsAnObject() {
+        Command command = new Command.ChooseLeadershipCard(PLAYER, LEADERSHIP_CARD);
+        ObjectNode json = CommandCodec.encode(command);
+        JsonNode card = json.get("card");
+        assertTrue(card.isObject(), "a three-component id must stay structured");
+        assertEquals("MENGSK", card.get("faction").textValue());
+        assertEquals("I", card.get("stage").textValue());
+        assertEquals(3, card.get("index").intValue());
+        assertTrue(json.get("resolution").isNull(), "an empty Optional is present-but-null");
+        assertEquals(command, CommandCodec.decode(json));
+    }
+
+    /**
+     * {@code Optional<LeadershipCardResolution>} — an optional NESTED SEALED UNION, the first on
+     * the inbound surface. Present, it must carry {@code @kind}; the inner {@code
+     * Optional<PVector<PlanetDefId>>} exercises an Optional wrapping a pcollection, which
+     * {@code IdCodec.decodeParameterized} reaches only by recursing Optional -> PVector.
+     */
+    @Test
+    void chooseLeadershipCardCarriesAnOptionalNestedSealedResolution() {
+        LeadershipCardResolution resolution =
+                new LeadershipCardResolution.SelectsStartingPlanetsAndReassignsFirstPlayer(
+                        Optional.of(TreePVector.from(List.of(new PlanetDefId("chau_sara")))),
+                        Optional.of(new PlayerId("player2")));
+        Command command = new Command.ChooseLeadershipCard(PLAYER, LEADERSHIP_CARD, Optional.of(resolution));
+        ObjectNode json = CommandCodec.encode(command);
+        assertEquals("SelectsStartingPlanetsAndReassignsFirstPlayer",
+                json.get("resolution").get(OutboundJson.KIND_KEY).textValue());
+        assertEquals(command, CommandCodec.decode(json));
+    }
+
+    /** The other {@code LeadershipCardResolution} branch: a {@code Map<ResourceType, Integer>}. */
+    @Test
+    void chooseRegroupingResourceTokensEncodesAResourceTypeKeyedMap() {
+        Command command = new Command.ChooseRegroupingResourceTokens(PLAYER, Map.of(ResourceType.GAS, 1));
+        ObjectNode json = CommandCodec.encode(command);
+        assertEquals("GAS", json.get("tokens").get(0).get("key").textValue());
+        assertEquals(command, CommandCodec.decode(json));
+    }
+
+    /** {@code HeroRetaliationTarget} — a top-level inbound sealed union over three id kinds. */
+    @Test
+    void chooseHeroRetaliationTargetRoundTripsEverySealedBranch() {
+        assertRoundTrips(new Command.ChooseHeroRetaliationTarget(
+                PLAYER, new HeroRetaliationTarget.DestroyUnit(new UnitId(PLAYER, UNIT_DEF, 4))));
+        assertRoundTrips(new Command.ChooseHeroRetaliationTarget(
+                PLAYER, new HeroRetaliationTarget.DestroyBase(new BaseId(PLAYER, 1))));
+        assertRoundTrips(new Command.ChooseHeroRetaliationTarget(
+                PLAYER,
+                new HeroRetaliationTarget.DestroyInstallation(
+                        new InstallationId(PLAYER, new InstallationDefId("zerg_overmind"), 0))));
+    }
+
+    /**
+     * {@code CollateralDamageChoice}'s three branches are all <em>component-less</em> records. A
+     * zero-component sealed variant encodes as an object carrying nothing but its {@code @kind} —
+     * the degenerate case of the union rule, and the one most likely to be mis-handled as a bare
+     * string by a hand-written codec.
+     */
+    @Test
+    void collateralDamageChoiceEncodesComponentlessVariantsAsKindOnlyObjects() {
+        Command command = new Command.ChooseCollateralDamageTarget(
+                PLAYER, ORDER, 0, new CollateralDamageChoice.DestroyAllWorkers());
+        ObjectNode json = CommandCodec.encode(command);
+        JsonNode choice = json.get("choice");
+        assertTrue(choice.isObject());
+        assertEquals("DestroyAllWorkers", choice.get(OutboundJson.KIND_KEY).textValue());
+        assertEquals(1, choice.size(), "a component-less variant carries the @kind tag and nothing else");
+        assertEquals(command, CommandCodec.decode(json));
+        assertRoundTrips(new Command.ChooseCollateralDamageTarget(
+                PLAYER, ORDER, 1, new CollateralDamageChoice.DestroyBase()));
+        assertRoundTrips(new Command.ChooseCollateralDamageTarget(
+                PLAYER, ORDER, 2, new CollateralDamageChoice.DestroyInstallation()));
+    }
+
+    /**
+     * {@code ExecuteOrder} grew two Star-order fields (engine {@code 392adb7}, D13). The two-arg
+     * convenience constructor is what every non-Star call site uses, and it must still produce the
+     * documented present-but-null / false wire shape rather than omitting the fields.
+     */
+    @Test
+    void executeOrderCarriesTheStarOrderChoiceFieldsEvenWhenUnused() {
+        ObjectNode ordinary = CommandCodec.encode(new Command.ExecuteOrder(PLAYER, ORDER));
+        assertTrue(ordinary.get("starEffectiveType").isNull(), "an empty Optional is present-but-null");
+        assertEquals(false, ordinary.get("starTreatAsSpecial").booleanValue());
+        assertEquals(new Command.ExecuteOrder(PLAYER, ORDER), CommandCodec.decode(ordinary));
+
+        Command star = new Command.ExecuteOrder(
+                PLAYER, new OrderId(PLAYER, OrderType.STAR, false, 0), Optional.of(OrderType.BUILD), true);
+        ObjectNode starJson = CommandCodec.encode(star);
+        assertEquals("BUILD", starJson.get("starEffectiveType").textValue());
+        assertEquals(star, CommandCodec.decode(starJson));
+    }
+
+    /** {@code TransportUnit} grew {@code useOffensiveModule} (engine {@code 8584c0f}, BW7.3). */
+    @Test
+    void transportUnitCarriesTheOffensiveModuleFlag() {
+        ObjectNode json = CommandCodec.encode(new Command.TransportUnit(PLAYER, ORDER, UNIT, ROUTE, 1, true));
+        assertEquals(true, json.get("useOffensiveModule").booleanValue());
+        assertEquals(new Command.TransportUnit(PLAYER, ORDER, UNIT, ROUTE, 1, true), CommandCodec.decode(json));
+        // The five-arg convenience constructor still round-trips, with the flag explicitly false.
+        assertRoundTrips(new Command.TransportUnit(PLAYER, ORDER, UNIT, ROUTE, 1));
+    }
+
+    /** {@code GuardTokenId(PlayerId, int)} — another composite id, structurally like {@code BaseId}. */
+    @Test
+    void useGuardTokenEncodesTheCompositeGuardTokenId() {
+        Command command = new Command.UseGuardToken(PLAYER, ORDER, new GuardTokenId(PLAYER, 2));
+        ObjectNode json = CommandCodec.encode(command);
+        assertEquals("player1", json.get("token").get("owner").textValue());
+        assertEquals(2, json.get("token").get("index").intValue());
+        assertEquals(command, CommandCodec.decode(json));
+    }
+
+    /**
+     * {@code UndepleteResourceCards.cards} is a {@code PSet<ResourceCardId.AreaResourceCardId>} —
+     * a pcollection of a <em>concrete</em> sealed-union branch rather than of the union itself, so
+     * its elements carry no {@code @kind} and must decode straight into the branch record.
+     */
+    @Test
+    void undepleteResourceCardsRoundTripsASetOfConcreteAreaResourceCardIds() {
+        assertRoundTrips(new Command.UndepleteResourceCards(
+                PLAYER,
+                HashTreePSet.from(List.of(
+                        new ResourceCardId.AreaResourceCardId(PLANET, 1),
+                        new ResourceCardId.AreaResourceCardId(PLANET, 2)))));
+        // The documented decline convention for this command is the empty set, not a sibling
+        // command — so the empty case has to survive the round trip too.
+        assertRoundTrips(new Command.UndepleteResourceCards(PLAYER, HashTreePSet.empty()));
+    }
+
+    /** {@code PlaceHero}'s {@code Optional<UnitId>} (HERO-BW-050's destroy-to-free-a-figure case). */
+    @Test
+    void placeHeroRoundTripsTheOptionalDestroyedFigure() {
+        assertRoundTrips(new Command.PlaceHero(PLAYER, LEADERSHIP_CARD, PLANET, 1, Optional.empty()));
+        assertRoundTrips(new Command.PlaceHero(
+                PLAYER, LEADERSHIP_CARD, PLANET, 1, Optional.of(new UnitId(PLAYER, UNIT_DEF, 9))));
+    }
+
+    /** The Leadership-card build destination: a purchase command keyed by card rather than area. */
+    @Test
+    void buildUnitOntoLeadershipCardRoundTrips() {
+        assertRoundTrips(
+                new Command.BuildUnitOntoLeadershipCard(PLAYER, ORDER, UNIT_DEF, LEADERSHIP_CARD, PAYMENT, false));
+    }
+
+    /** The Defend order's four commands (BW6) — no new shapes, but the whole sub-flow pinned once. */
+    @Test
+    void theDefendOrderCommandsRoundTrip() {
+        assertRoundTrips(new Command.UseDefendOrder(PLAYER, PLANET, 2));
+        assertRoundTrips(new Command.MoveUnitForDefend(PLAYER, UNIT));
+        assertRoundTrips(new Command.TransportUnitForDefend(PLAYER, UNIT, ROUTE));
+        assertRoundTrips(new Command.PassDefendMoveUnits(PLAYER));
+    }
+
+    /** The unit-set reaction commands (Covert Operations, Conclave Fleet, Warp Gate). */
+    @Test
+    void theLeadershipCardUnitSetCommandsRoundTrip() {
+        PSet<UnitId> units = HashTreePSet.from(List.of(new UnitId(PLAYER, UNIT_DEF, 1), new UnitId(PLAYER, UNIT_DEF, 2)));
+        assertRoundTrips(new Command.MoveUnitsFromLeadershipCard(PLAYER, ORDER, units, 0));
+        assertRoundTrips(new Command.UseConclaveFleetReaction(PLAYER, units, PLANET, 1));
+        assertRoundTrips(new Command.UseWarpGateRelocation(PLAYER, units, PLANET, 1));
+        assertRoundTrips(new Command.DeclineWarpGateRelocation(PLAYER));
+    }
+
+    /**
+     * The player-only commands the Brood War arc added. Individually trivial; collectively they
+     * are half the new surface, and a registry typo in any of them would only show up here.
+     */
+    @Test
+    void thePlayerOnlyBroodWarCommandsRoundTrip() {
+        assertRoundTrips(new Command.DeclineOrderRevealReaction(PLAYER));
+        assertRoundTrips(new Command.UseMaelstromReaction(PLAYER, new CardId(31)));
+        assertRoundTrips(new Command.DeclineHeroRespawn(PLAYER));
+        assertRoundTrips(new Command.DeclineHeroRetaliation(PLAYER));
+        assertRoundTrips(new Command.ResearchFreeHeroTechnology(PLAYER));
+        assertRoundTrips(new Command.DeclineFreeHeroTechnology(PLAYER));
+        assertRoundTrips(new Command.SearchCombatDeck(PLAYER, new CardId(32)));
+        assertRoundTrips(new Command.RespawnHero(PLAYER, PLANET, 0, Optional.empty()));
+        assertRoundTrips(new Command.PlaceInstallation(PLAYER, PLANET, 0));
+    }
+
+    /** The new combat-keyword commands (BW8/BW9) and the Defensive module's swap (BW7.1). */
+    @Test
+    void theNewCombatKeywordCommandsRoundTrip() {
+        assertRoundTrips(new Command.UseDefensiveModule(
+                PLAYER, ORDER, UNIT, new UnitId(PLAYER, UNIT_DEF, 5)));
+        assertRoundTrips(new Command.ChooseForcedDestroyTarget(PLAYER, ORDER, 0, UNIT));
+        assertRoundTrips(new Command.ChooseStartOfBattleForcedDestroyTarget(PLAYER, ORDER, UNIT));
+        assertRoundTrips(new Command.UseRecharge(PLAYER, ORDER, 0));
+        assertRoundTrips(new Command.DeclineRecharge(PLAYER, ORDER, 0));
+        assertRoundTrips(new Command.UseInfestCommandCenterSwap(PLAYER, ORDER, new BaseId(PLAYER, 0)));
+        assertRoundTrips(new Command.DeclineInfestCommandCenterSwap(PLAYER, ORDER));
+        assertRoundTrips(new Command.UseHeroStartOfBattleAbility(PLAYER, ORDER, UNIT));
     }
 
     @Test

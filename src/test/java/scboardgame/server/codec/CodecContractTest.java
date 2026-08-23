@@ -30,8 +30,8 @@ import org.junit.jupiter.api.Test;
  * shape the reflective serializer can't walk, the <em>server build</em> fails naming the uncovered
  * variant, rather than shipping a runtime gap.
  *
- * <p>The verified surface counts as measured here (printed on run): {@code Command} = 65,
- * {@code RedactedEvent} = 116, {@code Rejection} = 119 (as of engine {@code e16f7ae}'s gap-fix
+ * <p>The verified surface counts as measured here (printed on run): {@code Command} = 99,
+ * {@code RedactedEvent} = 173, {@code Rejection} = 191 (as of engine {@code e16f7ae}'s gap-fix
  * catch-up, which added {@code RedactedEvent.WorkerMovedToUnavailablePool} and {@code
  * Rejection.UnitAlreadyMovedThisOrder} — up from 115/118 at M11.6, 26/54/52 at S2's original
  * writing, 40/70/80 at engine M8, 48/83/94 at engine M9, 48/83/96 at engine M10.1; this is the
@@ -57,8 +57,14 @@ class CodecContractTest {
      * half. Its redacted counterpart carries the same asymmetric shape {@code
      * EventCardsRevealedToOwner} already uses — an {@code Optional<EventCardId>} present only for
      * the drawer — which the reflective walker already handles, so this is a count bump only.
+     *
+     * <p>117 -&gt; 173 picked up by moving {@code .engine-ref} to {@code 0e05081}: the whole Brood
+     * War arc (engine BW1-BW10 plus the Step-7 skirmish-pipeline refactor and the victory-
+     * explanation change). 56 new raw events, every one of them a plain record over ids/enums/
+     * {@code Optional}/pcollections the reflective walker already handles. Nothing here needed a
+     * serializer change — the assertion below is the whole cost.
      */
-    private static final int EVENT_SURFACE_COUNT = 117;
+    private static final int EVENT_SURFACE_COUNT = 173;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -80,8 +86,14 @@ class CodecContractTest {
      * NoRecursiveEventCardResolutionPending} (a {@code ResolveDrawnEventCard} naming a card you do
      * not owe), and {@code EventDeckExhausted} (defensive — no base-game mechanic reshuffles the
      * Event deck, so the engine's own Javadoc calls it presently unreachable).
+     *
+     * <p>130 -&gt; 191 picked up by moving {@code .engine-ref} to {@code 0e05081} (the Brood War
+     * arc). 61 new variants, the great majority of them "no such choice is pending" guards for the
+     * new pause points (Leadership choice, hero placement/respawn/retaliation, Warp Gate
+     * relocation, Recharge, forced destroy, Collateral Damage, the Defend order) plus the
+     * ruleset-availability guard {@code ComponentNotAvailableUnderRuleset}.
      */
-    private static final int REJECTION_SURFACE_COUNT = 130;
+    private static final int REJECTION_SURFACE_COUNT = 191;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
@@ -97,7 +109,11 @@ class CodecContractTest {
         // 65 -> 66 with rulesEngine cf028d6's `Command.ResolveDrawnEventCard`, picked up by moving
         // `.engine-ref` to 70a79f8. See CommandCodec's own registry comment for why it is a plain
         // registry entry and nothing more.
-        assertEquals(66, permitted.size(), "verified Command surface count drifted from 66");
+        // 66 -> 99 with the Brood War arc (engine `.engine-ref` 70a79f8 -> 0e05081): 33 new
+        // variants, all registered above under the "Brood War" heading. Note that the engine's
+        // `Command.java` declares 101 records — `Upgrade.Building` and `Upgrade.Module` are nested
+        // inside `PurchaseBuildingOrModule.Upgrade`, not permitted subtypes of `Command` itself.
+        assertEquals(99, permitted.size(), "verified Command surface count drifted from 99");
     }
 
     @Test
@@ -108,8 +124,10 @@ class CodecContractTest {
         }
         int count = RedactedEvent.class.getPermittedSubclasses().length;
         System.out.println("[contract] RedactedEvent permitted subtypes = " + count);
-        // 116 -> 117: `RedactedEvent.EventCardDrawnForImmediateExecution` — see EVENT_SURFACE_COUNT.
-        assertEquals(117, count, "verified RedactedEvent surface count drifted from 117");
+        // 117 -> 173: the Brood War arc — see EVENT_SURFACE_COUNT. RedactedEvent and raw Event
+        // stay numerically equal because redaction is still variant-preserving.
+        assertEquals(EVENT_SURFACE_COUNT, count,
+                "verified RedactedEvent surface count drifted from " + EVENT_SURFACE_COUNT);
     }
 
     /**

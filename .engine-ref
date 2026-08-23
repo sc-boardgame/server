@@ -106,4 +106,35 @@
 # on Gitea. The mirror workflow triggers on `branches: "**"` and `main` is mirrored (see the
 # 2026-07-27 correction above), so it should be — but per this file's own "both halves" rule,
 # confirm the mirror before relying on a CI build of this pin.
-bbde346b96566cb6e0537dd27b5a51106b1a0dc5
+# ── 2026-08-23: engine pin moved forward to 0e05081 (the Brood War arc) ─────────────────────────
+# 70a79f8 -> 0e05081, rulesEngine `main`'s current HEAD and a clean fast-forward descendant of the
+# old pin: 85 commits implementing Brood War milestones BW1-BW10 (component data & catalog schema,
+# resource tokens & the payment refactor, the Leadership framework, board installations, the
+# Special Order Pool, the Defend order & guard tokens, the three new modules, the new combat
+# keywords, the Brood War Combat/Technology cards, and Heroes & Stage II Leadership cards), plus
+# the Step-7 skirmish-pipeline refactor, the victory-explanation change and several base-game
+# gap-fixes.
+#
+# As with every previous move, this is the whole point of the change rather than a side effect:
+# `ui-console`/`ui-browser` are being caught up to this engine on their own `iteration17` branches
+# and the server has to serve it, or the clients speak a wire the running server does not
+# implement.
+#
+# What that cost this repo (see CodecContractTest / CatalogJsonTest for the asserted numbers):
+#
+#   * 33 `CommandCodec` registry entries (Command 66 -> 99). No new `IdCodec` branch: every new
+#     field type is an id record, an enum, a sealed union, an `Optional` or a pcollection, i.e. one
+#     of the four categories `IdCodec.decodeClass` already enumerates.
+#   * Drift-alarm counts: RedactedEvent 117 -> 173, raw Event 117 -> 173, Rejection 130 -> 191,
+#     catalog schema 36 -> 65.
+#   * One genuinely BREAKING wire change, and the only one: `engine.command.Payment` (engine
+#     `c4e7869`, BW2) replaced the bare `Map<ResourceCardId, Integer>` on all seven purchase
+#     commands, so `"payment"` is now the object `{"workers": [...], "tokens": [...]}` rather than
+#     the bare worker-entry array. Nothing in `src/main` changed for it — the reflective codecs
+#     follow the record — but any client still sending the old shape now gets a 400.
+#
+# Verified: `./gradlew build` passes against a checkout of THIS EXACT SHA via the local
+# ancestor-walk path. NOT verified from here: that 0e05081 is present on Gitea. Per this file's own
+# "both halves" rule, confirm the mirror before relying on a CI build of this pin.
+
+d2c8d0dd317571a3df80cf7e9dc046bbf47c53cc

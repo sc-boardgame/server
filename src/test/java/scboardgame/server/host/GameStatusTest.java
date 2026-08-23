@@ -194,7 +194,7 @@ class GameStatusTest {
         // the question rather than answering "nobody", so the scan must still fall through to
         // ExecutionFrame.current() exactly as it always did.
         GameState state = stateWithStack(
-                new Frame.MobilizeFrame(ORDER, PLANET, false, HashTreePSet.empty()),
+                new Frame.MobilizeFrame(ORDER, PLANET, false),
                 new Frame.ExecutionFrame(DEFENDER, Optional.of(ORDER)));
 
         assertEquals(Optional.of(DEFENDER), GameStatus.of(state).currentPlayer());
@@ -263,7 +263,7 @@ class GameStatusTest {
     private static GameState stateWithBattle(Frame.BattleFrame frame, PlayerId executionCurrent) {
         return stateWithStack(
                 frame,
-                new Frame.MobilizeFrame(ORDER, PLANET, false, HashTreePSet.empty()),
+                new Frame.MobilizeFrame(ORDER, PLANET, false),
                 new Frame.ExecutionFrame(executionCurrent, Optional.of(ORDER)));
     }
 
@@ -288,9 +288,11 @@ class GameStatusTest {
                 base.orders(),
                 base.orderStacks(),
                 base.bases(),
+                base.installations(),
                 base.transports(),
                 base.resourceCards(),
                 base.eventCards(),
-                base.eventDeck());
+                base.eventDeck(),
+                base.guardTokens());
     }
 }

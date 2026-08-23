@@ -23,14 +23,19 @@ class CatalogJsonTest {
         String json = CatalogJson.toJson(catalog);
         JsonNode root = assertDoesNotThrow(() -> OutboundJson.mapper().readTree(json));
         assertEquals(CatalogExporter.CATALOG_SCHEMA_VERSION, root.get("schemaVersion").intValue());
-        // 35 -> 36 picked up by moving `.engine-ref` to 70a79f8: rulesEngine 548e852 adds
-        // `UnitDef.abilities`, a unit's OWN printed unconditional traits (Ability.Innate) as
-        // opposed to the ones a Combat card or module grants it — non-empty for exactly one
-        // base-game unit, Terran's Science Vessel and its KEY-BG-040 Detector. The literal is
-        // asserted alongside the engine constant on purpose: without it, a schema bump would
-        // silently satisfy the first assertion and this test would stop being a drift alarm.
-        assertEquals(36, root.get("schemaVersion").intValue(), "engine catalog schema version is 36");
-        assertEquals(36, CatalogJson.SCHEMA_VERSION);
+        // 36 -> 65 picked up by moving `.engine-ref` to 0e05081 (the Brood War arc, engine
+        // BW1-BW10). The catalog record itself was reshaped, not just extended: the seven
+        // per-faction scalars (`normalOrderTokenCounts`, `specialOrderTokenCounts`,
+        // `combatCardHandLimit`, `startingUnits`, `startingWorkers`, `startingTransports`,
+        // `moduleSpaceLimit`) moved into `factionSheets`/`broodWarFactionSheets` as
+        // `FactionSheetDef`s; `PlanetDef`'s `areaCount`/`conquestPointValues`/`unitLimitPerArea`
+        // collapsed into `areas: AreaDef[]`; `BuildingDef.unlocksUnit` became `unlocksUnits`;
+        // every def gained `availability: ComponentAvailability`; and `installations`,
+        // `leadershipCards`, `broodWarUnitOverlays` and `guardTokenComponentLimit` are new. The
+        // literal is asserted alongside the engine constant on purpose: without it, a schema bump
+        // would silently satisfy the first assertion and this test would stop being a drift alarm.
+        assertEquals(65, root.get("schemaVersion").intValue(), "engine catalog schema version is 65");
+        assertEquals(65, CatalogJson.SCHEMA_VERSION);
     }
 
     @Test
