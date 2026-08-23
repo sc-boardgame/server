@@ -71,6 +71,50 @@ services:
       # first, or let a first run mint one and reuse the id it prints) to resume the same game
       # across restarts. See README.md's "Run with Docker" section.
       SCBG_GAME_ID: ${SCBG_GAME_ID:-}
+
+      # --- Ruleset: the Brood War expansion, and variants ------------------------------------
+      # rulesEngine's `engine.state.Ruleset` is exactly two fields — `broodWar` plus a set of
+      # `engine.state.Variant`s — and the server takes the pair as one JSON blob in SCBG_RULESET
+      # (the same shape POST /admin/bootstrap accepts, and what the Helm chart's `game.ruleset`
+      # renders). Rather than make you hand-write that JSON, Compose assembles it here out of two
+      # readable knobs you set in `.env`:
+      #
+      #   SCBG_BROODWAR=true                            # play with the expansion
+      #   SCBG_VARIANTS='"LARGER_GALAXY","TEAM_PLAY"'   # optional; JSON array ELEMENTS, so each
+      #                                                 # name is double-quoted and the whole value
+      #                                                 # single-quoted for `.env`'s own parser
+      #
+      # Variant names are the constants of `engine.state.Variant`: GALACTIC_CONQUEST, TEAM_PLAY,
+      # RANDOMIZED_FACTIONS, DISPOSABLE_SPECIAL_ORDERS, MORE_STARTING_PLANET_TOKENS, LARGER_GALAXY,
+      # NO_LEADERSHIP_CARDS, SURVIVAL, SCENARIO. Most are Brood War-only and several are mutually
+      # exclusive (`VAR-BW-210`); the engine enforces that at setup, not here.
+      #
+      # SCBG_BROODWAR is the switch for this whole block: *setting it at all* — to `true` or to
+      # `false` — is what moves the container off the server's built-in default game and onto an
+      # explicitly configured one. Left unset, all three variables below interpolate to the empty
+      # string, which GameConfig treats as absent, so an untouched `.env` still gets exactly the
+      # previous behavior (`Bootstrap.twoPlayerBaseGame`, `System.nanoTime()` seed).
+      #
+      # Roster and seed are forwarded here too, and acquire defaults the moment SCBG_BROODWAR is
+      # set, because `GameConfig.fromMap` requires SCBG_PLAYERS/SCBG_RULESET/SCBG_SEED to be all
+      # present or all absent and fails startup with "partial game configuration" otherwise — a
+      # ruleset on its own would not boot. The roster default reproduces the built-in two seats;
+      # the seed default is a FIXED 0, so every fresh start deals the same galaxy. Set SCBG_SEED
+      # for a different one (any int64 — the engine's SplitMix64 has no bad seeds).
+      #
+      # Anything but `true`/`false` in SCBG_BROODWAR, and any name that is not a `Variant`, lands
+      # in the JSON verbatim and the server refuses to start naming SCBG_RULESET — either "is not
+      # valid JSON" (`yes`, `on`) or RulesetCodec's "ruleset.broodWar must be a boolean" (`1`) /
+      # "\"X\" is not a known Variant". All three were run against the real GameConfig.fromMap.
+      # That is deliberate: a typo'd expansion flag must never silently deal a base game instead.
+      #
+      # Setting SCBG_PLAYERS or SCBG_SEED *without* SCBG_BROODWAR is the one combination that does
+      # not work — the ruleset stays empty and startup fails with "partial game configuration",
+      # which names all three variables. Set SCBG_BROODWAR too, even if only to `false`.
+      SCBG_PLAYERS: '${SCBG_PLAYERS:-${SCBG_BROODWAR:+player1,player2}}'
+      SCBG_SEED: '${SCBG_SEED:-${SCBG_BROODWAR:+0}}'
+      SCBG_RULESET: '${SCBG_BROODWAR:+{"broodWar":${SCBG_BROODWAR},"variants":[${SCBG_VARIANTS:-}]}}'
+
       # Bug reporting (POST /api/bug-report). Forwarded for the same reason SCBG_GAME_ID above is:
       # a `.env` value never reaches the container unless a key here names it. Both default to an
       # empty string, and BugReportConfig.fromMap treats blank as unset — so out of the box the
