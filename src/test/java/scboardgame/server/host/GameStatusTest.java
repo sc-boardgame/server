@@ -194,7 +194,7 @@ class GameStatusTest {
         // the question rather than answering "nobody", so the scan must still fall through to
         // ExecutionFrame.current() exactly as it always did.
         GameState state = stateWithStack(
-                new Frame.MobilizeFrame(ORDER, PLANET, false, HashTreePSet.empty()),
+                new Frame.MobilizeFrame(ORDER, PLANET),
                 new Frame.ExecutionFrame(DEFENDER, Optional.of(ORDER)));
 
         assertEquals(Optional.of(DEFENDER), GameStatus.of(state).currentPlayer());
@@ -263,7 +263,7 @@ class GameStatusTest {
     private static GameState stateWithBattle(Frame.BattleFrame frame, PlayerId executionCurrent) {
         return stateWithStack(
                 frame,
-                new Frame.MobilizeFrame(ORDER, PLANET, false, HashTreePSet.empty()),
+                new Frame.MobilizeFrame(ORDER, PLANET),
                 new Frame.ExecutionFrame(executionCurrent, Optional.of(ORDER)));
     }
 
@@ -272,6 +272,12 @@ class GameStatusTest {
      * engine's own convention ({@code stack.get(0)} is the top; the phase-establishing frame is
      * last). Every entity map is left as {@code GameState.newGame} minted it: {@code GameStatus}
      * reads {@code flow()} and nothing else.
+     *
+     * <p>⚠ This enumerates every {@code GameState} component by hand, so an engine that GAINS one
+     * breaks this line — which is the intent, not an annoyance: it is a compile-time drift alarm,
+     * and it is how {@code installations} and {@code guardTokens} (both added since this file was
+     * last touched) were found. {@code GameState} publishes no wither, so there is nothing shorter
+     * to write; if it ever does, use it and this note goes away.
      */
     private static GameState stateWithStack(Frame... framesTopFirst) {
         GameState base = Bootstrap.twoPlayerBaseGame(1L).state();
@@ -288,9 +294,11 @@ class GameStatusTest {
                 base.orders(),
                 base.orderStacks(),
                 base.bases(),
+                base.installations(),
                 base.transports(),
                 base.resourceCards(),
                 base.eventCards(),
-                base.eventDeck());
+                base.eventDeck(),
+                base.guardTokens());
     }
 }

@@ -4,15 +4,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import engine.catalog.BuildingDefId;
 import engine.catalog.Faction;
 import engine.catalog.ModuleDefId;
 import engine.catalog.Race;
+import engine.catalog.ResourceType;
 import engine.catalog.Side;
 import engine.catalog.UnitDefId;
 import engine.command.Command;
 import engine.command.EventCardResolution;
+import engine.command.Payment;
 import engine.state.BaseId;
 import engine.state.CardId;
 import engine.state.CombatCardSlot;
@@ -52,9 +55,33 @@ class CommandCodecRoundTripTest {
     private static final UnitDefId UNIT_DEF = new UnitDefId("terran_marine");
     private static final OrderId ORDER = new OrderId(PLAYER, OrderType.MOBILIZE, false, 0);
     private static final RouteId ROUTE = new RouteId(5);
-    private static final Map<ResourceCardId, Integer> PAYMENT = Map.of(
+    /**
+     * The worker→Resource-card half of a payment, kept separate from {@link #PAYMENT} because the
+     * shape assertions below need to reach into it by name.
+     */
+    private static final Map<ResourceCardId, Integer> WORKERS = Map.of(
             new ResourceCardId.AreaResourceCardId(PLANET, 2), 1,
             new ResourceCardId.PermanentResourceId(PLAYER, 3), 2);
+
+    /**
+     * ⚠ {@code engine.command.Payment}, NOT a bare {@code Map<ResourceCardId, Integer>}.
+     *
+     * <p>Engine milestone <b>BW2</b> ("Resource tokens & the payment refactor") replaced the bare
+     * map on every payment-carrying command with this two-component record — {@code
+     * rulesEngine/docs/api-reference.md}'s own status blockquote calls it <em>"the expansion's one
+     * wire-contract break"</em>. This test file had not absorbed it, so it did not compile against
+     * the engine at all, which is why the drift alarm this file IS never fired for BW2 and the
+     * change reached both UI clients unnoticed.
+     *
+     * <p>{@link #PAYMENT_WITH_TOKENS} exercises the second component; most cases only need the
+     * first, and use this.
+     */
+    private static final Payment PAYMENT = new Payment(WORKERS);
+
+    /** A payment claiming {@code RES-BW-105} resource tokens alongside its workers — the component
+     *  that did not exist before BW2, so the one a stale codec would silently drop. */
+    private static final Payment PAYMENT_WITH_TOKENS =
+            new Payment(WORKERS, Map.of(ResourceType.MINERAL, 1, ResourceType.GAS, 2));
 
     private static void assertRoundTrips(Command command) {
         ObjectNode json = CommandCodec.encode(command);
@@ -244,13 +271,57 @@ class CommandCodecRoundTripTest {
         assertEquals(command, CommandCodec.decode(json));
     }
 
+    /**
+     * ⚠⚠ CORRECTION (BW2). This used to assert {@code json.get("payment").isArray()} — <em>"a Map
+     * must encode as an array of {key,value} entries"</em> — which was true while a payment WAS a
+     * bare {@code Map<ResourceCardId, Integer>}. Since BW2 it is an {@code engine.command.Payment}
+     * record, and {@link OutboundJson#encodeRecord} encodes any non-scalar-unwrap record as an
+     * OBJECT keyed by component name. So {@code payment} is now
+     * {@code {"workers": [...], "tokens": [...]}}, each half still a map-as-entries array.
+     *
+     * <p>This is not a cosmetic difference: {@link IdCodec#decodeRecordObject} rejects an
+     * unexpected shape outright ({@code DecodeError} → HTTP 400), so a client still sending the
+     * pre-BW2 bare array cannot submit any build or purchase at all. Both UI clients were doing
+     * exactly that until this was found.
+     */
     @Test
-    void purchasePaymentMapEncodesAsArrayOfEntries() {
+    void purchasePaymentEncodesAsAnObjectWithBothHalves() {
         Command command = new Command.BuildWorkers(PLAYER, ORDER, 3, PAYMENT, false);
         ObjectNode json = CommandCodec.encode(command);
-        assertTrue(json.get("payment").isArray(), "a Map must encode as an array of {key,value} entries");
-        assertEquals(2, json.get("payment").size());
-        assertTrue(json.get("payment").get(0).has("key") && json.get("payment").get(0).has("value"));
+        JsonNode payment = json.get("payment");
+        assertTrue(payment.isObject(), "a Payment record must encode as an object, not an array");
+        assertEquals(2, payment.size(), "exactly the record's two components");
+        assertTrue(payment.has("workers") && payment.has("tokens"), "both components, named");
+
+        assertTrue(payment.get("workers").isArray(), "the worker map is still entries");
+        assertEquals(2, payment.get("workers").size());
+        assertTrue(payment.get("workers").get(0).has("key") && payment.get("workers").get(0).has("value"));
+
+        assertTrue(payment.get("tokens").isArray(), "an empty token map is [] — present, not omitted");
+        assertEquals(0, payment.get("tokens").size());
+
+        assertEquals(command, CommandCodec.decode(json));
+    }
+
+    /** The token half carries a {@code ResourceType} enum key, and survives the round trip — the
+     *  component a pre-BW2 codec could not have represented at all ({@code RES-BW-105}). */
+    @Test
+    void purchasePaymentCarriesResourceTokensThroughTheRoundTrip() {
+        Command command = new Command.BuildWorkers(PLAYER, ORDER, 3, PAYMENT_WITH_TOKENS, false);
+        ObjectNode json = CommandCodec.encode(command);
+        JsonNode tokens = json.get("payment").get("tokens");
+        assertEquals(2, tokens.size());
+        assertTrue(tokens.get(0).get("key").isTextual(), "a ResourceType key encodes as its enum name");
+        assertEquals(command, CommandCodec.decode(json));
+    }
+
+    /** The pre-BW2 shape is REFUSED, not silently coerced — the fact that makes a stale client's
+     *  submit fail loudly with a 400 rather than paying something unintended. */
+    @Test
+    void aPreBw2BarePaymentArrayIsRejected() {
+        ObjectNode json = CommandCodec.encode(new Command.BuildWorkers(PLAYER, ORDER, 3, PAYMENT, false));
+        json.set("payment", json.get("payment").get("workers"));
+        assertThrows(DecodeError.class, () -> CommandCodec.decode(json));
     }
 
     /**
@@ -260,13 +331,17 @@ class CommandCodecRoundTripTest {
      * fully generic {@link IdCodec} reconstructor with no new code, which this pins explicitly.
      */
     @Test
-    void useStartOfBattleAbilityEncodesAbilityIdAndPaymentMap() {
+    void useStartOfBattleAbilityEncodesAbilityIdAndPayment() {
         Command.UseStartOfBattleAbility command =
                 new Command.UseStartOfBattleAbility(PLAYER, ORDER, new CardId(20), PAYMENT);
         ObjectNode json = CommandCodec.encode(command);
         assertEquals(20, json.get("ability").intValue(), "CardId is a scalar-unwrap id");
-        assertTrue(json.get("payment").isArray(), "a Map must encode as an array of {key,value} entries");
-        assertEquals(2, json.get("payment").size());
+        // Same BW2 shape as every other payment-carrying command — see
+        // purchasePaymentEncodesAsAnObjectWithBothHalves. Worth pinning HERE too: Observers is the
+        // one start-of-battle ability in the whole catalogue that costs anything (1 gas), so this
+        // command is the only path by which a battle can carry a non-empty payment at all.
+        assertTrue(json.get("payment").isObject(), "a Payment record must encode as an object");
+        assertEquals(2, json.get("payment").get("workers").size());
         assertEquals(command, CommandCodec.decode(json));
     }
 
