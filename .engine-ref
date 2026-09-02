@@ -106,4 +106,46 @@
 # on Gitea. The mirror workflow triggers on `branches: "**"` and `main` is mirrored (see the
 # 2026-07-27 correction above), so it should be — but per this file's own "both halves" rule,
 # confirm the mirror before relying on a CI build of this pin.
-bbde346b96566cb6e0537dd27b5a51106b1a0dc5
+# ── 2026-09-02: engine pin moved forward to 64acef7 (rulesEngine `main`) ────────────────────────
+# 70a79f8 -> ad5ffba646f06ea86d8b2d20b3342c4a68af7917, rulesEngine `main`'s current HEAD and a
+# clean fast-forward descendant of the old pin (87 commits, confirmed ancestor).
+#
+# WHY, and why it is the point of the change rather than a side effect: the old pin was three
+# weeks and 87 commits stale, so CI was verifying this server against an engine nobody develops
+# against any more, while every local build silently used the sibling checkout (`main`) instead —
+# see the trap note below. The intent for this project is to track `rulesEngine` closely; a pin
+# that lags a whole expansion's worth of milestones is what let a real wire break sit unnoticed in
+# both UI clients.
+#
+# What the 87 commits carry that this repo has to absorb — the Brood War milestones BW2-BW11:
+#
+#   * BW2 ("Resource tokens & the payment refactor") is the wire-contract break. Every
+#     payment-carrying Command/EventCardResolution field changed from a bare
+#     `Map<ResourceCardId,Integer>` to one `engine.command.Payment(Map<ResourceCardId,Integer>
+#     workers, Map<ResourceType,Integer> tokens)` record. The codec needs no code for it (the
+#     reflection walker handles a record), but the SHAPE ON THE WIRE changes from an array to
+#     `{"workers": [...], "tokens": [...]}` — and `IdCodec.decodeRecordObject` refuses the old
+#     array outright, so a client that has not absorbed it cannot submit a build or a purchase.
+#     `ui-console`/`ui-browser` are updated on the matching branches.
+#   * BW3-BW11 add 33 commands (Leadership cards, heroes, resource tokens, installations, the
+#     Defend order and guard tokens, the new modules, the new combat keywords, the Brood War card
+#     reactions), taking the surface counts to Command 99, RedactedEvent and raw Event 173,
+#     Rejection 191, catalog schema 65. All are additive; `CommandCodec` needed 33 registry lines
+#     and no other production change.
+#
+# ⚠ THE TRAP THIS MOVE ALSO CLOSES, worth stating because it cost a full round trip of wrong
+# conclusions. `settings.gradle.kts` finds the engine by walking up for a sibling `rulesEngine/`
+# directory and composite-builds WHATEVER IS IN IT; this file is read only by
+# `.gitea/workflows/build-publish.yml`. So while the pin was stale, a local `./gradlew build`
+# verified against `main` and CI verified against `70a79f8`, and neither reported which engine it
+# had used. A red drift alarm locally meant "your sibling checkout is ahead of the pin", and a
+# green one in CI meant "the pin is old", and nothing said so out loud. Keeping the pin close to
+# `main` is what keeps those two the same build.
+#
+# NOT VERIFIED FROM HERE: that 64acef7 is present on Gitea. The mirror workflow triggers on
+# `branches: "**"` and `main` is mirrored (see the 2026-07-27 correction above), so it should be —
+# but per this file's own "both halves" rule, confirm the mirror before relying on a CI build of
+# this pin.
+#
+# Verified: `./gradlew build` passes against a checkout of THIS EXACT SHA — 351 tests, 0 failed.
+ad5ffba646f06ea86d8b2d20b3342c4a68af7917
