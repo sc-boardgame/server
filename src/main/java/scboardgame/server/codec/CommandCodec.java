@@ -154,6 +154,59 @@ public final class CommandCodec {
         register(registry, Command.UseUnexpectedAction.class);
         register(registry, Command.DeclineUnexpectedAction.class);
         register(registry, Command.UseDoubleTime.class);
+
+        // ── Brood War (BW3-BW11) ──────────────────────────────────────────────────────────────
+        //
+        // Absorbed in one pass, because the registry had drifted 33 variants behind the engine and
+        // `CodecContractTest` — the alarm that says so — could not run: the test sources had not
+        // compiled since the engine's BW2 payment refactor. Nothing below needed codec CODE: every
+        // id, enum, `Optional`, `PSet` and nested sealed union in these shapes goes through the
+        // same fully generic `IdCodec` reconstructor everything above already uses, which is what
+        // this file's own header promises ("adding an engine `Command` means adding one line
+        // here"). `CommandCodecRoundTripTest` exercises one of each new id/union shape rather than
+        // taking that on faith.
+
+        // Leadership cards & heroes (BW3/BW10).
+        register(registry, Command.ChooseLeadershipCard.class);
+        register(registry, Command.BuildUnitOntoLeadershipCard.class);
+        register(registry, Command.MoveUnitsFromLeadershipCard.class);
+        register(registry, Command.PlaceHero.class);
+        register(registry, Command.RespawnHero.class);
+        register(registry, Command.DeclineHeroRespawn.class);
+        register(registry, Command.UseHeroStartOfBattleAbility.class);
+        register(registry, Command.ChooseHeroRetaliationTarget.class);
+        register(registry, Command.DeclineHeroRetaliation.class);
+        register(registry, Command.ResearchFreeHeroTechnology.class);
+        register(registry, Command.DeclineFreeHeroTechnology.class);
+        // Resource tokens & Resource-card undepletion (BW2/BW11).
+        register(registry, Command.ChooseRegroupingResourceTokens.class);
+        register(registry, Command.UndepleteResourceCards.class);
+        // The board: installations (BW4).
+        register(registry, Command.PlaceInstallation.class);
+        // The Defend order & guard tokens (BW6).
+        register(registry, Command.UseDefendOrder.class);
+        register(registry, Command.MoveUnitForDefend.class);
+        register(registry, Command.TransportUnitForDefend.class);
+        register(registry, Command.PassDefendMoveUnits.class);
+        register(registry, Command.UseGuardToken.class);
+        // The new modules (BW7).
+        register(registry, Command.UseDefensiveModule.class);
+        // The new combat keywords (BW8): Collateral Damage, Recharge, Mind Control's forced
+        // destroy, and its start-of-battle sibling.
+        register(registry, Command.ChooseCollateralDamageTarget.class);
+        register(registry, Command.ChooseForcedDestroyTarget.class);
+        register(registry, Command.ChooseStartOfBattleForcedDestroyTarget.class);
+        register(registry, Command.UseRecharge.class);
+        register(registry, Command.DeclineRecharge.class);
+        // Brood War Combat/Technology card designs (BW9) and the reactions they added.
+        register(registry, Command.SearchCombatDeck.class);
+        register(registry, Command.UseMaelstromReaction.class);
+        register(registry, Command.UseConclaveFleetReaction.class);
+        register(registry, Command.UseWarpGateRelocation.class);
+        register(registry, Command.DeclineWarpGateRelocation.class);
+        register(registry, Command.UseInfestCommandCenterSwap.class);
+        register(registry, Command.DeclineInfestCommandCenterSwap.class);
+        register(registry, Command.DeclineOrderRevealReaction.class);
         return Collections.unmodifiableMap(registry);
     }
 
