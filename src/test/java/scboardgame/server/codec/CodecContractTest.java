@@ -57,18 +57,8 @@ class CodecContractTest {
      * half. Its redacted counterpart carries the same asymmetric shape {@code
      * EventCardsRevealedToOwner} already uses — an {@code Optional<EventCardId>} present only for
      * the drawer — which the reflective walker already handles, so this is a count bump only.
-     *
-     * <p><b>117 -&gt; 173: the Brood War surface (BW3-BW11), absorbed in one pass.</b> This alarm had
-     * been unable to run at all — the test sources stopped compiling at the engine's BW2 payment
-     * refactor — so this is not one milestone's drift but every one since. What was actually
-     * verified for the new variants is what this test does and no more: the reflective shape walk
-     * ({@code assertShapeEncodable}) reaches every component of all 173 raw variants and finds
-     * nothing the serializer cannot encode. Nothing was audited
-     * variant-by-variant the way the individual bumps above were, and the jump is too large for that
-     * to be honest; the per-variant justification the entries above carry resumes with the next
-     * bump.
      */
-    private static final int EVENT_SURFACE_COUNT = 173;
+    private static final int EVENT_SURFACE_COUNT = 117;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -90,18 +80,8 @@ class CodecContractTest {
      * NoRecursiveEventCardResolutionPending} (a {@code ResolveDrawnEventCard} naming a card you do
      * not owe), and {@code EventDeckExhausted} (defensive — no base-game mechanic reshuffles the
      * Event deck, so the engine's own Javadoc calls it presently unreachable).
-     *
-     * <p><b>130 -&gt; 191: the Brood War surface (BW3-BW11), absorbed in one pass.</b> This alarm had
-     * been unable to run at all — the test sources stopped compiling at the engine's BW2 payment
-     * refactor — so this is not one milestone's drift but every one since. What was actually
-     * verified for the new variants is what this test does and no more: the shape walk reaches every component of all
-     * 191 variants, AND every one of them still ends in a {@code RuleId} component, which is this
-     * test's own structural rule for a rejection (architecture.md §4.1). Nothing was audited
-     * variant-by-variant the way the individual bumps above were, and the jump is too large for that
-     * to be honest; the per-variant justification the entries above carry resumes with the next
-     * bump.
      */
-    private static final int REJECTION_SURFACE_COUNT = 191;
+    private static final int REJECTION_SURFACE_COUNT = 130;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
@@ -117,13 +97,7 @@ class CodecContractTest {
         // 65 -> 66 with rulesEngine cf028d6's `Command.ResolveDrawnEventCard`, picked up by moving
         // `.engine-ref` to 70a79f8. See CommandCodec's own registry comment for why it is a plain
         // registry entry and nothing more.
-        //
-        // 66 -> 99: the Brood War command surface (BW3-BW11), all 33 registered in one pass — see
-        // `CommandCodec`'s own Brood War block. Unlike the count, this one is NOT taken on trust:
-        // the two assertions above are set differences against the engine's own
-        // `getPermittedSubclasses()`, so 99 here means every engine command has a registry entry
-        // and no entry names a command the engine dropped.
-        assertEquals(99, permitted.size(), "verified Command surface count drifted from 99");
+        assertEquals(66, permitted.size(), "verified Command surface count drifted from 66");
     }
 
     @Test
@@ -135,11 +109,7 @@ class CodecContractTest {
         int count = RedactedEvent.class.getPermittedSubclasses().length;
         System.out.println("[contract] RedactedEvent permitted subtypes = " + count);
         // 116 -> 117: `RedactedEvent.EventCardDrawnForImmediateExecution` — see EVENT_SURFACE_COUNT.
-        // 117 -> 173: the Brood War surface, same pass — see EVENT_SURFACE_COUNT's own note. Still
-        // equal to the raw `Event` count, so redaction remains variant-preserving across the
-        // expansion; that stays an observation the two independent asserts happen to agree on, not
-        // a guarantee either derives from the other.
-        assertEquals(173, count, "verified RedactedEvent surface count drifted from 173");
+        assertEquals(117, count, "verified RedactedEvent surface count drifted from 117");
     }
 
     /**
