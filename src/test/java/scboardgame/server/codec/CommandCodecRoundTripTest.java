@@ -310,6 +310,22 @@ class CommandCodecRoundTripTest {
     }
 
     /**
+     * The pre-BW2 shape is REFUSED, not silently coerced — {@link IdCodec#decodeRecordObject}
+     * rejects a bare {@code "payment": [...]} array outright ({@link DecodeError} → HTTP 400)
+     * rather than reading it as the {@code workers} half and paying with an empty token map. That
+     * is the whole reason BW2 counts as a breaking wire change instead of an additive one: a
+     * client that has not absorbed {@code engine.command.Payment} cannot submit a build or a
+     * purchase AT ALL, and finds out loudly. Both UI clients were sending the old shape until
+     * this was caught.
+     */
+    @Test
+    void aPreBw2BarePaymentArrayIsRejected() {
+        ObjectNode json = CommandCodec.encode(new Command.BuildWorkers(PLAYER, ORDER, 3, PAYMENT, false));
+        json.set("payment", json.get("payment").get("workers"));
+        assertThrows(DecodeError.class, () -> CommandCodec.decode(json));
+    }
+
+    /**
      * {@link Command.UseStartOfBattleAbility} (M9.5) combines a {@code CardId} scalar-id field
      * ({@code ability}) with the same {@code engine.command.Payment} shape {@code
      * BuildWorkers}/{@code PurchaseBuildingOrModule} already exercise — both decode through the
