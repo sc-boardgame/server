@@ -148,4 +148,16 @@
 # this pin.
 #
 # Verified: `./gradlew build` passes against a checkout of THIS EXACT SHA — 351 tests, 0 failed.
+#
+# ── 2026-09-03: reconciling two independent write-ups of this same move ───────────────────
+# The Brood War catch-up was implemented twice, on two branches, and this file is where the two
+# disagreed: one pinned `0e05081`, the other `64acef7`. They are the same line — `64acef7` is
+# `0e05081` plus two commits, `4150b57` ("Fix: no legal commands for anyone during
+# PLACE_STARTING_FORCES under Brood War") and its merge. Under `0e05081` a Brood War game
+# deadlocks the moment it starts: `/api/legal-commands` returns `{"commands": []}` for every
+# seat in PLACE_STARTING_FORCES, so the branch's own headline feature (the compose-level Brood
+# War toggle) produces an unplayable game. The two engine trees are otherwise wire-identical —
+# `git diff 0e05081 64acef7 -- src/main/java/engine/{command,event,view,catalog,state}` is empty
+# — so this is a behaviour-only move: no schema change, no codec change, no drift-alarm count
+# moves. `64acef7` is the pin, and it is not negotiable while `0e05081` ships a Setup deadlock.
 ad5ffba646f06ea86d8b2d20b3342c4a68af7917
