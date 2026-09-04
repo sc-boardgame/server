@@ -147,6 +147,22 @@ Two seats legitimately receive **different projections of the same `seq`** (e.g.
 carries the full hand for its owner, empty for everyone else). Redaction uses the same
 `EventRedactor` rules as `GET /api/view`, so the snapshot and the live feed never disagree.
 
+### Keepalive comments
+
+Every 15s that passes with nothing to deliver, the server writes an SSE comment line:
+
+```
+: keepalive
+
+```
+
+It carries no `id:` and no `data:`, so it is invisible to a spec-compliant client and cannot affect
+`Last-Event-ID` resumption — ignore it, as `EventSource` already does. It exists so an idle
+connection still carries bytes: without it, intermediaries reap a quiet stream and neither end finds
+out. If you drive the stream yourself rather than via `EventSource`, treat *any* traffic (comments
+included) as liveness, and treat a long silence as a dead connection to reconnect rather than as a
+quiet game.
+
 ### Reconnect / resume — `Last-Event-ID`
 
 Send `Last-Event-ID: <lastSeen>` (a `long`) on reconnect. The server **subscribes first, then

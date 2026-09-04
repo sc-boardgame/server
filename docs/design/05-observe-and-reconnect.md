@@ -49,6 +49,39 @@ bounded queue rejects a delivery. The drain loop blocks on `Subscriber.take()` a
 than forwarding past the gap. The client then reconnects and catches up via `Last-Event-ID` (below).
 None of this ever blocks the writer thread.
 
+### Keepalive (an idle stream still writes)
+
+A turn-based feed is idle most of the time — minutes can pass between commands — and an idle TCP
+connection carrying no bytes is not one anything in the path agrees is alive. A carrier NAT or proxy
+reaps it; a sleeping phone has its sockets torn down by the OS. Neither peer is told.
+
+So the drain loop waits with a timeout (`SseChannel.DEFAULT_KEEPALIVE_MILLIS`, 15s) rather than
+indefinitely, and writes an SSE **comment** line for every timeout that passes with nothing to send:
+
+```
+: keepalive
+
+```
+
+A comment carries no `id:` and no `data:`, so a spec-compliant client neither mistakes it for a
+delivery nor lets it disturb `Last-Event-ID` resumption. What it is, is *bytes* — which is what all
+three parties needed:
+
+- **Intermediaries** see a live connection and stop reaping it.
+- **The client** has traffic to measure. `ui-console`'s `EventStream` watchdogs its own reads and
+  reconnects when they go silent; without periodic traffic that watchdog cannot tell "quiet" from
+  "dead" and must reconnect on every quiet window.
+- **This server** learns when a connection has died. Javalin's emitter marks the client closed when
+  a write fails rather than throwing, so the failed keepalive is what lets the next loop check see
+  `terminated()` and release both the handler thread and the `Subscriber` registration. Before the
+  keepalive, a client that vanished without a close handshake left the drain loop parked on
+  `Subscriber.take()` indefinitely — with the subscriber still in the fan-out — until an event
+  happened to be delivered to it.
+
+The period is well under the shortest idle timeout anything in the path is likely to apply (carrier
+NATs commonly reap at 30s; the client watchdog is 60s), so several keepalives are missed before any
+of them concludes the connection is gone.
+
 ## Bootstrap snapshot — `GET /api/view`
 
 `ViewHandler` resolves the seat, atomically reads the `(PlayerView, watermark)` pair from `GameHost`

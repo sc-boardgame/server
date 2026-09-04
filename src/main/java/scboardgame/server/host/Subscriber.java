@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -94,6 +95,20 @@ public final class Subscriber {
      */
     public Delivery take() throws InterruptedException {
         return queue.take();
+    }
+
+    /**
+     * As {@link #take()}, but gives up after {@code timeout} and returns {@code null} instead of
+     * blocking forever. The same happens-before guarantee applies to a delivery it does return.
+     *
+     * <p>Exists for a transport that has something to do while nothing is arriving — the SSE
+     * channel's keepalive comment ({@code SseChannel.drainLive}). A plain {@link #take()} parks the
+     * connection's thread until the next event, which on a turn-based game can be minutes: long
+     * enough for an intermediary to reap the socket, and long enough that the server never notices a
+     * client that has silently gone away.
+     */
+    public Delivery poll(long timeout, TimeUnit unit) throws InterruptedException {
+        return queue.poll(timeout, unit);
     }
 
     /** Drains every currently-queued delivery, in order, without blocking. */
