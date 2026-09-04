@@ -298,6 +298,54 @@ class SseChannelTest {
         }
     }
 
+    // -- keepalive: an idle stream still writes, so nothing between the ends reaps it --
+
+    /**
+     * A turn-based feed is idle most of the time, and an idle connection carrying no bytes is one a
+     * carrier NAT or proxy will reap without telling either end. This is the fix for that: the drain
+     * loop waits with a timeout and writes an SSE comment for each one that expires.
+     *
+     * <p>Mounted with a deliberately tiny keepalive so the test observes several within its own
+     * patience; the production period is {@link SseChannel#DEFAULT_KEEPALIVE_MILLIS}. Asserts on
+     * COMMENT lines specifically — a comment is invisible to a spec-compliant client (no
+     * {@code id:}, no {@code data:}), which is exactly what makes it safe to send at any moment.
+     */
+    @Test
+    void anIdleStreamKeepsWritingCommentsSoNothingInThePathReapsIt() throws Exception {
+        harness = new TwoPathHarness(SEED);
+        PlayerId seat = harness.players().get(0);
+
+        HttpRequest request = HttpRequest.newBuilder(URI.create(harness.baseUrl() + TwoPathHarness.KEEPALIVE_PATH))
+                .header("Authorization", "Bearer " + harness.tokenFor(seat))
+                .header("Accept", "text/event-stream")
+                .GET()
+                .build();
+        HttpResponse<InputStream> response = CLIENT.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        assertEquals(200, response.statusCode());
+
+        try (BufferedReader reader =
+                new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+            // No command is ever submitted here: every line this connection produces is a comment.
+            List<String> comments = new ArrayList<>();
+            long deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos();
+            while (comments.size() < 3 && System.nanoTime() < deadline) {
+                String line = readLineWithTimeout(reader, java.time.Duration.ofSeconds(5));
+                if (line == null) {
+                    break;
+                }
+                if (line.startsWith(":")) {
+                    comments.add(line);
+                }
+                assertFalse(line.startsWith("data:"), "an idle stream delivered an event: " + line);
+                assertFalse(line.startsWith("id:"), "a keepalive must not carry an id — it would move Last-Event-ID");
+            }
+            assertTrue(
+                    comments.size() >= 3,
+                    "an idle stream stopped writing after " + comments.size() + " comment(s); "
+                            + "before the keepalive it wrote exactly one (the priming comment) and then nothing");
+        }
+    }
+
     // -- driving helpers (mirrors host.GameDriver's/HttpServerTest's heuristic, reimplemented locally) --
 
     private void driveOneCommand() {
@@ -633,6 +681,11 @@ class SseChannelTest {
 
         static final String SLOW_PATH = "/api/events-test-slow";
 
+        /** Mounted with a keepalive short enough for a test to watch several go by. */
+        static final String KEEPALIVE_PATH = "/api/events-test-keepalive";
+
+        static final long TEST_KEEPALIVE_MILLIS = 150L;
+
         private final Javalin app;
         private final GameHost host;
         private final Seats seats;
@@ -651,6 +704,14 @@ class SseChannelTest {
                 new SseChannel(host, seats, SseChannel.DEFAULT_SUBSCRIBER_CAPACITY, SseChannel.PATH)
                         .register(config.routes);
                 new SseChannel(host, seats, 1, SLOW_PATH).register(config.routes);
+                new SseChannel(
+                                host,
+                                seats,
+                                SseChannel.DEFAULT_SUBSCRIBER_CAPACITY,
+                                KEEPALIVE_PATH,
+                                SseChannel.DEFAULT_RETENTION_WINDOW,
+                                TEST_KEEPALIVE_MILLIS)
+                        .register(config.routes);
                 HttpErrorHandling.register(config.routes);
             });
             app.start(0);

@@ -8,6 +8,7 @@ import io.javalin.http.HandlerType;
 import io.javalin.http.sse.SseClient;
 import io.javalin.router.JavalinDefaultRoutingApi;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import scboardgame.server.auth.Seats;
 import scboardgame.server.codec.OutboundJson;
 import scboardgame.server.host.GameHost;
@@ -83,6 +84,38 @@ import scboardgame.server.http.BearerAuth;
  *       journal is the durable, re-foldable truth (architecture.md §5.4): the window is a tuning
  *       knob, never a correctness boundary.
  * </ul>
+ *
+ * <h2>Keepalive — why an idle stream still writes</h2>
+ *
+ * A turn-based game's feed is idle most of the time: minutes can pass between one player's command
+ * and the next. An idle TCP connection that carries no bytes is not, however, a connection anyone
+ * else agrees is alive. A mobile carrier's NAT or an intermediate proxy reaps it; a phone that
+ * sleeps has its sockets torn down by the OS. In every one of those cases the peer is never told —
+ * both ends go on holding a socket that will never carry another byte.
+ *
+ * <p>That is invisible to both sides here, and the cost is asymmetric but real on each:
+ *
+ * <ul>
+ *   <li><b>The client</b> is frozen while believing itself live. It has no request outstanding to
+ *       fail and no error to react to; the stream simply never delivers again. (The
+ *       {@code ui-console} client now watchdogs its own reads for exactly this reason, but a
+ *       timeout can only ever be a fallback — it cannot distinguish "quiet" from "dead" without
+ *       traffic to measure.)
+ *   <li><b>The server</b> leaks the connection: {@link #drainLive} parks a thread on the
+ *       subscriber's queue and the {@link Subscriber} stays registered with {@link GameHost}'s
+ *       fan-out, for a client that is never coming back — until the next event happens to be
+ *       delivered and the write finally fails.
+ * </ul>
+ *
+ * <p>So the drain loop waits with a timeout rather than indefinitely, and writes an SSE comment
+ * line every {@link #DEFAULT_KEEPALIVE_MILLIS} that passes with nothing to send. A comment is
+ * invisible to any spec-compliant client — no {@code id:}, no {@code data:}, so it can neither be
+ * mistaken for a delivery nor disturb {@code Last-Event-ID} resumption — but it is bytes, which is
+ * all any of the three parties above needed. It keeps intermediaries from reaping the connection,
+ * it gives a client watchdog real traffic to measure, and, because Javalin's emitter marks the
+ * client closed when a write fails rather than throwing, it is also how <em>this</em> side learns a
+ * connection has died: the next loop check sees {@link SseClient#terminated()} and lets both the
+ * thread and the subscriber go.
  */
 public final class SseChannel {
 
@@ -109,6 +142,15 @@ public final class SseChannel {
      */
     public static final String BOOTSTRAP_REQUIRED_EVENT = "bootstrap-required";
 
+    /**
+     * How long the drain loop waits for a delivery before writing a keepalive comment instead (see
+     * this class's own keepalive note). Comfortably under the shortest idle timeout anything in the
+     * path is likely to apply — carrier NATs commonly reap at 30s, and {@code ui-console}'s client
+     * watchdog is 60s — so several keepalives are missed before any of them concludes the
+     * connection is dead. Four writes a minute per connection, each a handful of bytes.
+     */
+    public static final long DEFAULT_KEEPALIVE_MILLIS = 15_000L;
+
     private static final String LAST_EVENT_ID_HEADER = "Last-Event-ID";
 
     /**
@@ -118,11 +160,18 @@ public final class SseChannel {
      */
     private static final String PRIMING_COMMENT = "ok";
 
+    /**
+     * The keepalive comment's text. Distinct from {@link #PRIMING_COMMENT} only so the two are
+     * telling apart in a packet capture; a comment line carries no semantics either way.
+     */
+    private static final String KEEPALIVE_COMMENT = "keepalive";
+
     private final GameHost host;
     private final Seats seats;
     private final int subscriberCapacity;
     private final String path;
     private final int retentionWindow;
+    private final long keepAliveMillis;
 
     public SseChannel(GameHost host, Seats seats) {
         this(host, seats, DEFAULT_SUBSCRIBER_CAPACITY);
@@ -156,11 +205,27 @@ public final class SseChannel {
      * ever being anything but the generous, documented one.
      */
     public SseChannel(GameHost host, Seats seats, int subscriberCapacity, String path, int retentionWindow) {
+        this(host, seats, subscriberCapacity, path, retentionWindow, DEFAULT_KEEPALIVE_MILLIS);
+    }
+
+    /**
+     * As the 5-arg constructor, but also overriding the keepalive period — only so a test can
+     * shrink it from {@link #DEFAULT_KEEPALIVE_MILLIS} to something it can observe within a test's
+     * patience, without the production default ever being anything but the documented one.
+     */
+    public SseChannel(
+            GameHost host,
+            Seats seats,
+            int subscriberCapacity,
+            String path,
+            int retentionWindow,
+            long keepAliveMillis) {
         this.host = host;
         this.seats = seats;
         this.subscriberCapacity = subscriberCapacity;
         this.path = path;
         this.retentionWindow = retentionWindow;
+        this.keepAliveMillis = keepAliveMillis;
     }
 
     /**
@@ -305,10 +370,24 @@ public final class SseChannel {
      * with {@code seq <= skipUpTo} is silently dropped from the *live* forward (S5's boundary
      * de-dup) rather than ever reaching the socket twice. {@code Long.MIN_VALUE} disables the
      * floor entirely — the plain S4 behavior for a fresh connection with nothing to resume.
+     *
+     * <p>Waits with a timeout rather than indefinitely, writing a keepalive comment for each
+     * timeout — see this class's keepalive note for the three separate problems an idle,
+     * byte-free connection causes. The {@link Subscriber#overflowed()} check stays exactly where
+     * it was, immediately after a delivery is taken, which is the position S4's backpressure
+     * argument depends on; a timeout is not a delivery and cannot reorder it.
      */
     private void drainLive(SseClient client, Subscriber subscriber, long skipUpTo) throws InterruptedException {
         while (!client.terminated()) {
-            Subscriber.Delivery delivery = subscriber.take();
+            Subscriber.Delivery delivery = subscriber.poll(keepAliveMillis, TimeUnit.MILLISECONDS);
+            if (delivery == null) {
+                // Nothing to send, so send nothing — but say so out loud. See this class's own
+                // keepalive note: the write both holds the connection open through whatever is
+                // between us and, when it fails, is what tells the loop above to let this
+                // connection go on its next check.
+                client.sendComment(KEEPALIVE_COMMENT);
+                continue;
+            }
             if (subscriber.overflowed()) {
                 // The S4 backpressure rule: stop here, forwarding nothing enqueued after the
                 // drop, and force a reconnect rather than serve a stream with a silent gap.
