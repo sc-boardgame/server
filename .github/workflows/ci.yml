@@ -1,8 +1,7 @@
 name: CI
 
 # Compiles the server against the engine and runs the whole JUnit suite, on every pull request
-# and on every push to a branch other than `master`. `master` is deliberately excluded:
-# everything reaching it has already been verified on the branch or PR it came from.
+# and on every push, `master` included.
 #
 # ── Two checkouts, not one ───────────────────────────────────────────────────────────────────
 # This project does not build alone. `settings.gradle.kts` walks UP from the project root looking
@@ -27,8 +26,6 @@ name: CI
 on:
   pull_request:
   push:
-    branches-ignore:
-      - master
 
 # One run per branch: a PR event and a push event for the same branch share this group, so the
 # older of the two is cancelled instead of both building the same commit.
