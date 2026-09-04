@@ -1,0 +1,157 @@
+name: CI
+
+# Compiles the server against the engine and runs the whole JUnit suite, on every pull request
+# and on every push to `master`.
+#
+# ── Two checkouts, not one ───────────────────────────────────────────────────────────────────
+# This project does not build alone. `settings.gradle.kts` walks UP from the project root looking
+# for an ancestor directory that contains a sibling `rulesEngine/`, and composite-builds whatever
+# it finds; a lone `server/` checkout fails at Gradle CONFIGURATION time, before a single line is
+# compiled. So the workspace is laid out the way a developer's machine is —
+#
+#   $GITHUB_WORKSPACE/
+#     server/        <- this repo
+#     rulesEngine/   <- the engine
+#
+# — and the engine revision comes from `.engine-ref`, exactly as .gitea/workflows/build-publish.yml
+# resolves it. Read that file's header for why the pin exists and what moving it means.
+#
+# ── Required GitHub configuration (Settings -> Secrets and variables -> Actions) ─────────────
+#   Secret    SIBLING_REPO_TOKEN   a token that can READ sc-boardgame/rulesEngine. The default
+#                                  GITHUB_TOKEN is scoped to THIS repository only and cannot read
+#                                  a second private repo, so the sibling checkout needs its own.
+#   Variable  RULES_ENGINE_REPO    optional; defaults to sc-boardgame/rulesEngine
+#   Variable  RULES_ENGINE_REF     optional; overrides .engine-ref for a one-off build
+
+# ── Exactly one run per commit ────────────────────────────────────────────────────────────────
+# `pull_request` covers the branches, `push` covers `master`, and the two do not overlap.
+#
+# Subscribing `push` to every branch as well looks like it covers more, and does not: a branch
+# with an open PR fires `push` AND `pull_request` for the SAME commit, so every commit was built
+# twice. Collapsing that with one shared concurrency group was worse still — it cancelled one of
+# the pair, and a cancelled check is not a success, so the PR read red with every test passing.
+#
+# `pull_request` is also the better half of the pair to keep. It builds the MERGE of the branch
+# into its base, which is what will actually land, and it re-runs when the base moves; `push`
+# only ever sees the branch head in isolation. On `master` there is no merge to test — the
+# commit IS what landed — so that is the half `push` covers.
+#
+# The gap this leaves is deliberate and worth stating: a branch with NO open pull request gets no
+# run. Open the PR (or use the manual trigger below) and it is covered.
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+# Supersede an in-flight run when a newer commit arrives for the same branch. `head_ref` is set on
+# pull_request events, `ref_name` on push; both yield the bare branch name. `event_name` stays in
+# the key so the streams can never cancel each other — they no longer overlap for the same commit,
+# but a cancelled check reads as a failure, and that is not a failure mode worth re-opening.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify (build + tests)
+    runs-on: ubuntu-latest
+    # The self-hosted Gitea runner also executes .github/workflows/ (see push-to-gitea.yml), and
+    # this job has no business running there — .gitea/workflows/ is that side's pipeline.
+    if: ${{ github.server_url == 'https://github.com' }}
+    steps:
+      - name: Checkout server
+        uses: actions/checkout@v4
+        with:
+          path: server
+          fetch-depth: 0 # generateBuildInfo shells out to `git describe`
+
+      - name: Check the sibling-repo token is configured
+        env:
+          SIBLING_REPO_TOKEN: ${{ secrets.SIBLING_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Without this the next step fails as "Repository not found", which reads like the repo
+          # was deleted rather than like a missing secret. Say what is actually wrong.
+          [ -n "${SIBLING_REPO_TOKEN}" ] || {
+            echo "::error::SIBLING_REPO_TOKEN is not set. This repo cannot compile without a" \
+                 "checkout of the private sc-boardgame/rulesEngine beside it, and the default" \
+                 "GITHUB_TOKEN cannot read another repository. Add a read-scoped token as the" \
+                 "SIBLING_REPO_TOKEN secret."
+            exit 1
+          }
+
+      - name: Resolve the engine revision
+        id: engine
+        run: |
+          set -euo pipefail
+          REF="${{ vars.RULES_ENGINE_REF }}"
+          if [ -z "$REF" ]; then
+            # Strip comments and blank lines; take the first thing left. .engine-ref is mostly
+            # header prose with one bare revision at the bottom.
+            REF="$(grep -vE '^\s*(#|$)' server/.engine-ref | head -n1 | tr -d '[:space:]')"
+          fi
+          [ -n "$REF" ] || { echo "::error::server/.engine-ref names no revision"; exit 1; }
+          echo "REF=$REF" >> "$GITHUB_OUTPUT"
+          echo "engine ref: \`$REF\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout rulesEngine (sibling dependency)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.RULES_ENGINE_REPO || 'sc-boardgame/rulesEngine' }}
+          ref: ${{ steps.engine.outputs.REF }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+          path: rulesEngine
+          fetch-depth: 0
+
+      - name: Set up the JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          # Both build.gradle.kts files pin the toolchain to 24, and the engine's
+          # gradle.properties forbids Gradle from downloading a JDK itself
+          # (`auto-download=false`), so the toolchain has to already be on the machine.
+          java-version: '24'
+          cache: gradle
+          cache-dependency-path: |
+            server/*.gradle.kts
+            rulesEngine/*.gradle.kts
+
+      - name: Build and test
+        working-directory: server
+        # The persistence tests bring up Postgres through Testcontainers, which needs a Docker
+        # daemon — GitHub-hosted ubuntu runners have one, so the suite runs in full here rather
+        # than skipping past its container-availability gate.
+        run: ./gradlew --no-daemon build
+
+      - name: Show what failed
+        if: failure()
+        working-directory: server
+        run: |
+          set -uo pipefail
+          # The HTML report goes up as an artifact, but reading an artifact means downloading it,
+          # and a CI failure should be diagnosable from the log alone. Gradle's console output
+          # names the failing test and its line, not the assertion MESSAGE — which is the half that
+          # says whether a timeout starved or merely ran slow. Print it.
+          python3 - <<'PY_EOF'
+          import glob, xml.etree.ElementTree as ET
+          for path in sorted(glob.glob("build/test-results/test/TEST-*.xml")):
+              for case in ET.parse(path).getroot().iter("testcase"):
+                  for bad in list(case.findall("failure")) + list(case.findall("error")):
+                      print(f"::group::{case.get('classname')}.{case.get('name')}")
+                      print(bad.get("message") or "(no message)")
+                      print((bad.text or "").strip()[:4000])
+                      print("::endgroup::")
+          PY_EOF
+
+      - name: Upload the test report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: server/build/reports/tests/test
+          if-no-files-found: ignore
