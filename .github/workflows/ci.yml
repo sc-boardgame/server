@@ -128,6 +128,26 @@ jobs:
         # than skipping past its container-availability gate.
         run: ./gradlew --no-daemon build
 
+      - name: Show what failed
+        if: failure()
+        working-directory: server
+        run: |
+          set -uo pipefail
+          # The HTML report goes up as an artifact, but reading an artifact means downloading it,
+          # and a CI failure should be diagnosable from the log alone. Gradle's console output
+          # names the failing test and its line, not the assertion MESSAGE — which is the half that
+          # says whether a timeout starved or merely ran slow. Print it.
+          python3 - <<'PY_EOF'
+          import glob, xml.etree.ElementTree as ET
+          for path in sorted(glob.glob("build/test-results/test/TEST-*.xml")):
+              for case in ET.parse(path).getroot().iter("testcase"):
+                  for bad in list(case.findall("failure")) + list(case.findall("error")):
+                      print(f"::group::{case.get('classname')}.{case.get('name')}")
+                      print(bad.get("message") or "(no message)")
+                      print((bad.text or "").strip()[:4000])
+                      print("::endgroup::")
+          PY_EOF
+
       - name: Upload the test report
         if: failure()
         uses: actions/upload-artifact@v4

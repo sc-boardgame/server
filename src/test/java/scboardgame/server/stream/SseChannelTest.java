@@ -100,16 +100,29 @@ class SseChannelTest {
 
         Collector collector = openCollector(seat, token);
         try {
+            // NOT OPTIONAL, and the reason this test used to hang. A 200 on the SSE handshake does
+            // not mean the server has subscribed this connection: SseChannel's connection
+            // lifecycle calls GameHost.subscribe first thing, but that runs on Javalin's ASYNC SSE
+            // consumer thread, scheduled after the response is committed. A fresh connection sends
+            // no Last-Event-ID, so it takes the live-drain path with no replay — anything emitted
+            // before that subscribe lands is delivered to nobody.
+            //
+            // driveOneCommand() below is the only thing that produces an event here (the Setup
+            // events fire at server start, before any subscriber exists). Lose the race and its
+            // events go nowhere, nothing further drives the game, and the wait below can only
+            // expire. The three other tests in this file that drive commands all await the
+            // subscription first; this one did not, which is why it alone kept timing out.
+            awaitSubscription();
+
             // A brand-new game immediately begins emitting Setup events (FirstPlayerDetermined,
             // EventDeckAssembled, ...) with no command needed at all yet, but nudge it along in
             // case this catalog/seed variant needs the first command before anything fires.
             driveOneCommand();
 
-            // 20s, not 10: this waits on a freshly started server AND the engine's first Setup
-            // events, and the CI runner takes three jobs at once on Docker's vfs storage driver.
-            // It timed out here in run #20 and passed on the identical commit in #21 — while a
-            // concurrent job was simultaneously starving the same daemon. Every other wait in this
-            // file already uses 20s; this one was the outlier, not the slow path.
+            // 20s matches every other wait in this file. Note it was raised from 10s once already,
+            // blamed on a loaded runner — that diagnosis was wrong and the bump could not have
+            // helped: the failure above is a starved wait, not a slow one, and waiting longer
+            // never produces an event that was never sent to this connection.
             Delivery first = waitForFirst(collector, java.time.Duration.ofSeconds(20));
             assertTrue(first.seq() >= 1, "the first delivery must carry a real, positive seq: " + first);
             assertEquals(1, first.envelope().get("apiVersion").asInt());
