@@ -160,4 +160,48 @@
 # `git diff 0e05081 64acef7 -- src/main/java/engine/{command,event,view,catalog,state}` is empty
 # — so this is a behaviour-only move: no schema change, no codec change, no drift-alarm count
 # moves. `64acef7` is the pin, and it is not negotiable while `0e05081` ships a Setup deadlock.
-ad5ffba646f06ea86d8b2d20b3342c4a68af7917
+#
+# ── 2026-09-06: engine pin moved forward to 1af0191 (rulesEngine `main`) ────────────────────────
+# 64acef7 -> f9501c2bdcb5d0c470ffe88a928aedb6bf737146, rulesEngine `main`'s current HEAD and a
+# clean fast-forward descendant of the old pin (nine commits, six of them CI workflow only).
+#
+# WHY this move is the point of the change: the two engine commits it carries fix four hard
+# deadlocks in shipped Brood War code — positions where `Engine.legalCommands` returned an empty
+# list for EVERY seat, so `/api/legal-commands` answered `{"commands": []}` to everyone and the
+# game could not progress. Measured by driving the `ai` repo's reflex bots over 40 two-player
+# Brood War seeds: 26 of 40 deadlocked under the old pin, 1 of 40 under this one, and 39 now play
+# to a finish. A server on the old pin serves games that stop dead.
+#
+#   * 7ab10a9 — the Stage III Leadership roster nobody could answer (no Stage III card is authored
+#     yet, so `isOffered` rejected all twelve while the step still opened a roster over every
+#     seat), and a `RESOLVE_RETREATS` battle frame awaiting the side that did not owe the retreat.
+#   * 904cec3 — a Brood War starting roster the base planet cannot hold (every printed Stage I
+#     roster is all-ground; Erebus Station has one 4-capacity ground area), plus the installation
+#     token with no legal area.
+#
+# THE ONE CONTRACT CHANGE, and why this repo needed no code for it: `Event.StartingForcesPlaced`
+# gains a sixth component, `PVector<UnitDefId> unplaced` — the roster units that could not be
+# placed, by type in roster order, always empty in a base game and on an unrestricted board. It is
+# a field added to an existing record, not a new variant, so every drift-alarm count in
+# `CodecContractTest`/`CatalogJsonTest` is unmoved (Command 99, RedactedEvent and raw Event 173,
+# Rejection 191, catalog schema 65) and the reflective `OutboundJson` walker serialises the new
+# component with no registry line. Clients that ignore unknown fields are unaffected; a client that
+# wants to say which units never made it onto the board can now read it instead of re-deriving it.
+#
+# Verified: `./gradlew clean build` passes against a checkout of THIS EXACT SHA via the local
+# ancestor-walk path — 358 tests, 0 failed. `SseReconnectTest.pastTheRetentionWindow...` failed
+# once inside a parallel build and passed 3/3 in isolation on this same SHA and once on the old
+# pin; its failure is a Jetty response-recycle race in the SSE transport ("Response does not exist
+# (likely recycled)"), not an engine regression, and the following clean build was green.
+#
+# NOT VERIFIED FROM HERE: that 1af0191 is present on Gitea. The mirror workflow triggers on
+# `branches: "**"` and `main` is mirrored (see the 2026-07-27 correction above), so it should be —
+# but per this file's own "both halves" rule, confirm the mirror before relying on a CI build of
+# this pin.
+#
+# STILL DEADLOCKED, and not this pin's fault: 1 seed of 40 stops in `Frame.PlanningFrame` with all
+# eight placements pending. The seat on the clock holds no base, no transport and no unit on the
+# board — its only three units sit off-board on a Stage I Leadership card — so `PLAN-BG-040` gives
+# it no legal planet, it is not eliminated, and nothing removes it from the pending queue. Reported
+# upstream; it is a fifth position of the same family, not a regression of this move.
+f9501c2bdcb5d0c470ffe88a928aedb6bf737146
