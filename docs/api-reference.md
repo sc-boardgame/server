@@ -217,9 +217,10 @@ The engine ships typed Java values with **no wire format**; the server owns the 
   variant's simple name.
 
 **Two nested sealed unions as of engine M11:**
-- **`EventCardResolution`** (14 permitted record variants; the 14th, engine `5124302`'s
+- **`EventCardResolution`** (16 permitted record variants; the 14th, engine `5124302`'s
   `ReceiveResourceTokensAndFreeTechnologyChoice {chosenTokenType: ResourceType | null, takeTechnology}`
-  for the Brood War Event cards Encrypted Data Chip and Xel'Naga Artifact) is carried on `PlayEventCard.resolutions`
+  for the Brood War Event cards Encrypted Data Chip and Xel'Naga Artifact, and the 15th/16th, engine
+  `6e614ce`'s `DefendOrderChoice` and `ExecuteLeadershipCardChoice` — see below) is carried on `PlayEventCard.resolutions`
   (`Map<EventCardId, EventCardResolution>`), keyed by the card it resolves; each entry's `value` is
   tagged `@kind` like any other nested union. It needs no special-case codec support — the same
   generic sealed-union machinery that already handles `Upgrade`/`ResourceCardId` covers it, including
@@ -230,7 +231,7 @@ The engine ships typed Java values with **no wire format**; the server owns the 
   inside `EventCardResolution.PurchaseBuildingOrModuleChoice.upgrade` — the same type, same `@kind`
   tagging, same codec, at two different nesting depths in the wire tree.
 
-The 111 valid inbound `@type` values are exactly the `Command` variant names from the
+The 112 valid inbound `@type` values are exactly the `Command` variant names from the
 [engine reference §3](../../rulesEngine/docs/api-reference.md#3-commands-client--engine-input):
 `ChooseFaction`, `PlacePlanet`, `PlaceBase`, `DeclineBasePlacement`, `PlaceZAxisRoute`,
 `PlaceStartingForces`, `PlaceOrder`, `RevealOrder`, `ExecuteOrder`, `TakeEventCardOption`,
@@ -371,6 +372,16 @@ form is the raw shape.
 of `ExecuteOrder`, so it is its own top-level command like `UseDoubleTime` rather than a
 `PlayEventCard` resolution. One more event, `DesperateMeasuresUsed {player, card, order}` (201 → 202),
 redacted verbatim. Catalog schema 74 → 75.
+
+**Pin `401b8b1` → `6e614ce` (rulesEngine #39–#42, four BW11 Event cards):** catalog schema 75 → 79,
+Rejection count unchanged at 205. Still no codec machinery — one `CommandCodec` line.
+
+| Engine PR | Wire change |
+| --- | --- |
+| #39 Subtle Planning | New command `UseSubtlePlanning {player, card}` (111 → 112), played while the Leadership choice is open to defer your own choice until the others reveal. New event `SubtlePlanningUsed {player, card}`, redacted verbatim. |
+| #41 Heroic Strategy | No command or event. `Skirmish` (in the battle frame of the view) gains a trailing `revealedFinalHealth`, a `BattleSide → int` map (an entry array like every map), empty until `SkirmishCardsRevealed` folds. New catalog `EventCardEffect.GrantsBattleAbilities` and `GainCondition` branches `OwnFrontLineIsAnyHero`, `ExceedsOpposingHealthBy {margin}`, `AnyOf {anyOf[]}`. |
+| #40 Fortified Position | New `EventCardResolution` branch `DefendOrderChoice {planet, areaIndex}` on `PlayEventCard`; the card reuses `DefendOrderBegan` and the existing Defend commands from Regrouping Step 8. `Frame.DefendFrame` gains a **leading** `player` field: `{player, planet, areaIndex, movedThisOrder[]}`. |
+| #42 Inspiring Leadership | New `EventCardResolution` branch `ExecuteLeadershipCardChoice {card, placements[]}`, each placement a plain record `{planet, areaIndex, destroyedForFigure: UnitId \| null}` (no `@kind`). New event `UnusedLeadershipCardExecuted {player, eventCard, card, keptInPlayArea}`, redacted verbatim (202 → 204 with Subtle Planning's). |
 >
 > **Engine M11 introduced the first inbound `org.pcollections`-typed fields**: `PlayEventCard.cards`
 > (`PVector<EventCardId>`, replacing the old single `EventCardId card`) and `UseSpecializedStrategy.

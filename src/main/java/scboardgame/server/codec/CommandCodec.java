@@ -238,6 +238,11 @@ public final class CommandCodec {
         // Measures is played in place of `ExecuteOrder` on a revealed special order, so it is its
         // own top-level command, like Double Time, rather than a `PlayEventCard` resolution.
         register(registry, Command.UseDesperateMeasures.class);
+        // `.engine-ref` 401b8b1 -> 6e614ce: 111 -> 112. Subtle Planning (rulesEngine #39) is played
+        // during the Leadership choice to defer its holder's choice, so it is its own top-level
+        // command. Fortified Position (#40) and Inspiring Leadership (#42) ride `PlayEventCard` as
+        // new `EventCardResolution` branches; Heroic Strategy (#41) needs no command at all.
+        register(registry, Command.UseSubtlePlanning.class);
         return Collections.unmodifiableMap(registry);
     }
 

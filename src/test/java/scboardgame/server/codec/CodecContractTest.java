@@ -30,9 +30,10 @@ import org.junit.jupiter.api.Test;
  * shape the reflective serializer can't walk, the <em>server build</em> fails naming the uncovered
  * variant, rather than shipping a runtime gap.
  *
- * <p>The verified surface counts as measured here (printed on run): {@code Command} = 111,
- * {@code RedactedEvent} = 202, {@code Rejection} = 205 as of engine {@code 401b8b1} (the Desperate
- * Measures Event card added one command and one event); 110/201/205 as of engine {@code 5124302} (BW10.11-BW10.13
+ * <p>The verified surface counts as measured here (printed on run): {@code Command} = 112,
+ * {@code RedactedEvent} = 204, {@code Rejection} = 205 as of engine {@code 6e614ce} (Subtle
+ * Planning added one command and one event, Inspiring Leadership one event); 111/202/205 as of
+ * engine {@code 401b8b1} (the Desperate Measures Event card added one command and one event); 110/201/205 as of engine {@code 5124302} (BW10.11-BW10.13
  * and the Stage III Leadership cards — see the per-constant notes below); 99/173/191 before that
  * (as of engine {@code e16f7ae}'s gap-fix
  * catch-up, which added {@code RedactedEvent.WorkerMovedToUnavailablePool} and {@code
@@ -107,8 +108,14 @@ class CodecContractTest {
      * 401b8b1} (rulesEngine #38, the Desperate Measures Event card): {@code
      * DesperateMeasuresUsed(PlayerId player, EventCardId card, OrderId order)}, redacted verbatim
      * (fully public: the order is already revealed when the card is used).
+     *
+     * <p>202 -&gt; 204 picked up by moving {@code .engine-ref} from {@code 401b8b1} to {@code
+     * 6e614ce}: {@code SubtlePlanningUsed(PlayerId player, EventCardId card)} (rulesEngine #39) and
+     * {@code UnusedLeadershipCardExecuted(PlayerId player, EventCardId eventCard, LeadershipCardId
+     * card, boolean keptInPlayArea)} (Inspiring Leadership, #42), both redacted verbatim. Fortified
+     * Position (#40) reuses {@code DefendOrderBegan}; Heroic Strategy (#41) adds no event.
      */
-    private static final int EVENT_SURFACE_COUNT = 202;
+    private static final int EVENT_SURFACE_COUNT = 204;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -176,7 +183,8 @@ class CodecContractTest {
         // (BW11 Protoss Stage III) — all registered in CommandCodec's matching block, which the
         // two set-difference assertions above verify independently of this number.
         // 110 -> 111 with `.engine-ref` 5124302 -> 401b8b1: UseDesperateMeasures (rulesEngine #38).
-        assertEquals(111, permitted.size(), "verified Command surface count drifted from 111");
+        // 111 -> 112 with `.engine-ref` 401b8b1 -> 6e614ce: UseSubtlePlanning (rulesEngine #39).
+        assertEquals(112, permitted.size(), "verified Command surface count drifted from 112");
     }
 
     @Test
@@ -190,7 +198,8 @@ class CodecContractTest {
         // 117 -> 173: the Brood War arc — see EVENT_SURFACE_COUNT. RedactedEvent and raw Event
         // stay numerically equal because redaction is still variant-preserving. 173 -> 201 with
         // `.engine-ref` 1af0191 -> 5124302 — the 28 new variants are listed on EVENT_SURFACE_COUNT,
-        // and 201 -> 202 with 5124302 -> 401b8b1 (DesperateMeasuresUsed).
+        // and 201 -> 202 with 5124302 -> 401b8b1 (DesperateMeasuresUsed), and 202 -> 204 with
+        // 401b8b1 -> 6e614ce (SubtlePlanningUsed, UnusedLeadershipCardExecuted).
         assertEquals(EVENT_SURFACE_COUNT, count,
                 "verified RedactedEvent surface count drifted from " + EVENT_SURFACE_COUNT);
     }

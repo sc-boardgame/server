@@ -45,8 +45,15 @@ class CatalogJsonTest {
         // Xel'Naga Artifact effects (rulesEngine #43), and 75 (moving on to 401b8b1) the Desperate
         // Measures effect (rulesEngine #38). All additive; the server
         // still serves the exporter's own bytes (see `isExactlyTheEngineExporterOutput`).
-        assertEquals(75, root.get("schemaVersion").intValue(), "engine catalog schema version is 75");
-        assertEquals(75, CatalogJson.SCHEMA_VERSION);
+        //
+        // 75 -> 79 picked up by moving `.engine-ref` from 401b8b1 to 6e614ce, one bump per engine
+        // PR: 76 Subtle Planning (#39, `EventCardEffect.DefersOwnLeadershipChoiceUntilOthersReveal`),
+        // 77 Heroic Strategy (#41, `EventCardEffect.GrantsBattleAbilities` and the `GainCondition`
+        // branches `OwnFrontLineIsAnyHero`/`ExceedsOpposingHealthBy`/`AnyOf`), 78 Fortified
+        // Position (#40, `ExecutesDefendOrder`) and 79 Inspiring Leadership (#42,
+        // `ExecutesUnusedStageIILeadershipCard`). All additive.
+        assertEquals(79, root.get("schemaVersion").intValue(), "engine catalog schema version is 79");
+        assertEquals(79, CatalogJson.SCHEMA_VERSION);
     }
 
     @Test

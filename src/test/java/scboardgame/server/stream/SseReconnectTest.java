@@ -206,6 +206,9 @@ class SseReconnectTest {
         // ...and resuming from w onward yields no gap: every subsequent commit still arrives.
         Collector resumedFromView = openCollector(seat, token, w);
         try {
+            // Like every other collector here: subscribe before committing, or a late subscribe
+            // lands past the 2-event window and gets a re-bootstrap instead of the events.
+            awaitSubscription();
             driveSeveralCommands(3);
             long finalWatermark = harness.host().watermark();
             waitUntilAtLeast(resumedFromView, (int) (finalWatermark - w), Duration.ofSeconds(10));

@@ -230,4 +230,13 @@
 # and `Event`/`RedactedEvent.DesperateMeasuresUsed` and bumps the catalog schema 74 -> 75 (#44 is CI
 # only). One `CommandCodec` line; counts Command 111, raw Event and RedactedEvent 202, Rejection 205.
 # Verified the same way, against a rulesEngine worktree at THIS EXACT SHA.
-14b96da17c6df44f04b9a3697aa4cb9d1390465b
+#
+# ── 2026-10-03: on to 6e614ce (rulesEngine `main`) ────────────────────────────────────────────
+# 401b8b1 -> 6c1d5facf9f6f6de21fd44c474c41d6b5930aba5, four BW11 Event cards: Subtle Planning (#39),
+# Heroic Strategy (#41), Fortified Position (#40), Inspiring Leadership (#42). Wire changes:
+# `Command.UseSubtlePlanning` (111 -> 112, one `CommandCodec` line); `Event`/`RedactedEvent.
+# SubtlePlanningUsed` and `UnusedLeadershipCardExecuted` (202 -> 204); two new `EventCardResolution`
+# branches, `DefendOrderChoice` and `ExecuteLeadershipCardChoice`; `Frame.DefendFrame` gains a
+# leading `player`; `Skirmish` gains `revealedFinalHealth`; catalog schema 75 -> 79. Rejection count
+# unchanged at 205. Verified against a rulesEngine worktree at THIS EXACT SHA.
+6c1d5facf9f6f6de21fd44c474c41d6b5930aba5

@@ -500,6 +500,46 @@ class CommandCodecRoundTripTest {
     }
 
     /**
+     * {@code UseSubtlePlanning} (rulesEngine #39, BW11) — a top-level Event-card command played
+     * during the open Leadership choice to defer its holder's own choice.
+     */
+    @Test
+    void useSubtlePlanningRoundTrips() {
+        assertRoundTrips(new Command.UseSubtlePlanning(PLAYER, new EventCardId(80)));
+    }
+
+    /**
+     * The two {@code EventCardResolution} branches engine {@code 6e614ce} added: Fortified
+     * Position's {@code DefendOrderChoice(planet, areaIndex)} (#40) and Inspiring Leadership's
+     * {@code ExecuteLeadershipCardChoice(card, placements)} (#42), whose nested plain record
+     * {@code Placement} carries an {@code Optional<UnitId>} — present-but-null when empty, an id
+     * object when present — and whose {@code PVector} may be empty.
+     */
+    @Test
+    void theFortifiedPositionAndInspiringLeadershipResolutionsRoundTrip() {
+        Command.PlayEventCard defend = new Command.PlayEventCard(PLAYER, new EventCardId(81),
+                new EventCardResolution.DefendOrderChoice(PLANET, 1));
+        ObjectNode defendJson = CommandCodec.encode(defend);
+        JsonNode defendValue = defendJson.get("resolutions").get(0).get("value");
+        assertEquals("DefendOrderChoice", defendValue.get(OutboundJson.KIND_KEY).textValue());
+        assertEquals(defend, CommandCodec.decode(defendJson));
+
+        LeadershipCardId stageTwo = new LeadershipCardId(Faction.MENGSK, Stage.II, 1);
+        Command.PlayEventCard execute = new Command.PlayEventCard(PLAYER, new EventCardId(82),
+                new EventCardResolution.ExecuteLeadershipCardChoice(stageTwo, TreePVector.from(List.of(
+                        new EventCardResolution.ExecuteLeadershipCardChoice.Placement(PLANET, 0, Optional.empty()),
+                        new EventCardResolution.ExecuteLeadershipCardChoice.Placement(PLANET, 1, Optional.of(UNIT))))));
+        ObjectNode executeJson = CommandCodec.encode(execute);
+        JsonNode placements = executeJson.get("resolutions").get(0).get("value").get("placements");
+        assertTrue(placements.get(0).get("destroyedForFigure").isNull(), "an empty Optional is present-but-null");
+        assertTrue(placements.get(1).get("destroyedForFigure").isObject(), "a UnitId encodes as an object");
+        assertEquals(execute, CommandCodec.decode(executeJson));
+
+        assertRoundTrips(new Command.PlayEventCard(PLAYER, new EventCardId(82),
+                new EventCardResolution.ExecuteLeadershipCardChoice(stageTwo, TreePVector.empty())));
+    }
+
+    /**
      * Engine commit {@code b7d2bc8} ("PlacePlanet.Attachment's existing-planet side now printed,
      * not compass") renamed {@code Attachment}'s middle component {@code existingSide} → {@code
      * existingPlanetPrintedSide}. The codec is generic over record components (reflection-driven,
