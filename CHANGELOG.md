@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.17](https://github.com/sc-boardgame/server/compare/v0.3.16...v0.3.17) (2026-10-03)
+
+
+### Bug Fixes
+
+* **deps:** update rulesEngine pin to 42a5e5d (Collateral Damage after all skirmishes) ([#25](https://github.com/sc-boardgame/server/issues/25)) ([5bb8731](https://github.com/sc-boardgame/server/commit/5bb87316edad57760fd2c1d7757ed49d5771fb31))
+
 ## [0.3.16](https://github.com/sc-boardgame/server/compare/v0.3.15...v0.3.16) (2026-10-03)
 
 
