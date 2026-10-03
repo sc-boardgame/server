@@ -34,8 +34,19 @@ class CatalogJsonTest {
         // `leadershipCards`, `broodWarUnitOverlays` and `guardTokenComponentLimit` are new. The
         // literal is asserted alongside the engine constant on purpose: without it, a schema bump
         // would silently satisfy the first assertion and this test would stop being a drift alarm.
-        assertEquals(65, root.get("schemaVersion").intValue(), "engine catalog schema version is 65");
-        assertEquals(65, CatalogJson.SCHEMA_VERSION);
+        //
+        // 65 -> 74 picked up by moving `.engine-ref` from 1af0191 to 5124302, one bump per engine
+        // commit: 66 BW10.10 Hasten The End (`LeadershipCardEffect.DrawsEventCards`), 67 BW10.13
+        // Khala Devotee (`MayRotateOrderStackAtPlanningPhaseEnd`), 68 BW10.11 Make Do With Little,
+        // 69 BW10.12 Tactical Mastery (`PlacesConquestPointTokensAtResolution`), 70/71/72 the Zerg/
+        // Terran/Protoss Stage III Leadership cards (new `LeadershipCardEffect` variants and real
+        // `effects` content), 73 the Brood War Event cards (`EventCardDef.availability` and
+        // `Catalog.broodWarEventDeckRemovalCounts`, rulesEngine #37), 74 the Encrypted Data Chip/
+        // Xel'Naga Artifact effects (rulesEngine #43), and 75 (moving on to 401b8b1) the Desperate
+        // Measures effect (rulesEngine #38). All additive; the server
+        // still serves the exporter's own bytes (see `isExactlyTheEngineExporterOutput`).
+        assertEquals(75, root.get("schemaVersion").intValue(), "engine catalog schema version is 75");
+        assertEquals(75, CatalogJson.SCHEMA_VERSION);
     }
 
     @Test

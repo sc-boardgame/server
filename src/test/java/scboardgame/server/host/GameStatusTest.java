@@ -276,7 +276,8 @@ class GameStatusTest {
      * <p>⚠ This enumerates every {@code GameState} component by hand, so an engine that GAINS one
      * breaks this line — which is the intent, not an annoyance: it is a compile-time drift alarm,
      * and it is how {@code installations} and {@code guardTokens} (both added since this file was
-     * last touched) were found. {@code GameState} publishes no wither, so there is nothing shorter
+     * last touched) were found, and again {@code conquestPointTokens} (BW10.12 Tactical Mastery) and
+     * {@code transportImmunity} (BW11 Stage III Leadership). {@code GameState} publishes no wither, so there is nothing shorter
      * to write; if it ever does, use it and this note goes away.
      */
     private static GameState stateWithStack(Frame... framesTopFirst) {
@@ -299,6 +300,8 @@ class GameStatusTest {
                 base.resourceCards(),
                 base.eventCards(),
                 base.eventDeck(),
-                base.guardTokens());
+                base.guardTokens(),
+                base.conquestPointTokens(),
+                base.transportImmunity());
     }
 }

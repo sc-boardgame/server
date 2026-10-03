@@ -208,6 +208,36 @@ public final class CommandCodec {
         register(registry, Command.DeclineFreeHeroTechnology.class);
         register(registry, Command.SearchCombatDeck.class);
         register(registry, Command.UseHeroStartOfBattleAbility.class);
+        // ── BW10.11-BW10.13 and the Stage III Leadership cards (BW11), `.engine-ref` 1af0191 ->
+        // 5124302 ─────────────────────────────────────────────────────────────────────────────────
+        // 99 -> 110. Additive again, and again no new IdCodec branch: the one genuinely new id
+        // these reach is `ConquestPointTokenId(PlayerId, int)` — outbound only, on
+        // `Event.ConquestPointTokenPlaced` — while the commands themselves are built from
+        // `PlayerId`/`PlanetId`/`UnitDefId`/`UnitId`/`OrderId`/`RouteId`/`TransportId` plus
+        // `List`/`Set`, all of which the generic reconstructor already covers.
+        // `CommandCodecRoundTripTest` decodes one of each.
+        //
+        // Tactical Mastery's special conquest-point tokens (BW10.12).
+        register(registry, Command.PlaceConquestPointToken.class);
+        // Make Do With Little's free worker or transport per Build order (BW10.11).
+        register(registry, Command.BuildFreeWorker.class);
+        register(registry, Command.BuildFreeTransport.class);
+        // Khala Devotee's optional end-of-Planning order-stack rotation (BW10.13).
+        register(registry, Command.RotateOrderStack.class);
+        register(registry, Command.DeclineOrderStackRotation.class);
+        // Stage III Leadership cards (BW11): Scorched Earth Policy's free units, Psi-Disruptor's
+        // planet choice and forced retreat, Return To Aiur, Ultimate Sacrifice, and The Will Of
+        // The Conclave's optional bonus order placement.
+        register(registry, Command.PlaceFreeLeadershipUnit.class);
+        register(registry, Command.ChoosePsiDisruptorPlanet.class);
+        register(registry, Command.RetreatFromPsiDisruptor.class);
+        register(registry, Command.UseReturnToAiur.class);
+        register(registry, Command.UseUltimateSacrifice.class);
+        register(registry, Command.DeclineBonusOrderPlacement.class);
+        // Brood War Event cards (BW11), `.engine-ref` 5124302 -> 401b8b1: 110 -> 111. Desperate
+        // Measures is played in place of `ExecuteOrder` on a revealed special order, so it is its
+        // own top-level command, like Double Time, rather than a `PlayEventCard` resolution.
+        register(registry, Command.UseDesperateMeasures.class);
         return Collections.unmodifiableMap(registry);
     }
 

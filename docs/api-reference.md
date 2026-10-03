@@ -217,7 +217,9 @@ The engine ships typed Java values with **no wire format**; the server owns the 
   variant's simple name.
 
 **Two nested sealed unions as of engine M11:**
-- **`EventCardResolution`** (13 permitted record variants) is carried on `PlayEventCard.resolutions`
+- **`EventCardResolution`** (14 permitted record variants; the 14th, engine `5124302`'s
+  `ReceiveResourceTokensAndFreeTechnologyChoice {chosenTokenType: ResourceType | null, takeTechnology}`
+  for the Brood War Event cards Encrypted Data Chip and Xel'Naga Artifact) is carried on `PlayEventCard.resolutions`
   (`Map<EventCardId, EventCardResolution>`), keyed by the card it resolves; each entry's `value` is
   tagged `@kind` like any other nested union. It needs no special-case codec support — the same
   generic sealed-union machinery that already handles `Upgrade`/`ResourceCardId` covers it, including
@@ -228,7 +230,7 @@ The engine ships typed Java values with **no wire format**; the server owns the 
   inside `EventCardResolution.PurchaseBuildingOrModuleChoice.upgrade` — the same type, same `@kind`
   tagging, same codec, at two different nesting depths in the wire tree.
 
-The 99 valid inbound `@type` values are exactly the `Command` variant names from the
+The 111 valid inbound `@type` values are exactly the `Command` variant names from the
 [engine reference §3](../../rulesEngine/docs/api-reference.md#3-commands-client--engine-input):
 `ChooseFaction`, `PlacePlanet`, `PlaceBase`, `DeclineBasePlacement`, `PlaceZAxisRoute`,
 `PlaceStartingForces`, `PlaceOrder`, `RevealOrder`, `ExecuteOrder`, `TakeEventCardOption`,
@@ -332,6 +334,43 @@ The 33 new `@type` values, by engine milestone:
 None of these is gated by the server: the ruleset is the engine's business, and a Brood War command
 sent into a base-game game is refused by the engine with `Rejection.ComponentNotAvailableUnderRuleset`
 (or the relevant "no such choice is pending" guard), a `422`, never a codec `400`.
+
+### BW10.10–BW10.13 and the Stage III Leadership cards (pin `1af0191` → `5124302`)
+
+The next engine move added **11** command variants (99 → 110), **28** event variants (173 → 201,
+raw and redacted alike), **14** rejection variants (191 → 205), and bumped the catalog schema
+**65 → 74** (one bump per engine commit, ending with rulesEngine #37's Brood War Event cards and #43's
+Encrypted Data Chip/Xel'Naga Artifact effects). As
+before, the codecs needed no new machinery: the server-side cost was 11 `CommandCodec` registry lines
+plus the drift-alarm numbers.
+
+| Engine milestone | New `@type` values |
+| --- | --- |
+| BW10.11 Make Do With Little | `BuildFreeWorker {player, order}`, `BuildFreeTransport {player, order, route}` |
+| BW10.12 Tactical Mastery | `PlaceConquestPointToken {player, planet, areaIndex}` |
+| BW10.13 Khala Devotee | `RotateOrderStack {player, planet}`, `DeclineOrderStackRotation {player}` |
+| BW11 Terran Stage III | `PlaceFreeLeadershipUnit {player, unit, planet, areaIndex}`, `ChoosePsiDisruptorPlanet {player, planet}`, `RetreatFromPsiDisruptor {player, units[], route, destAreaIndex}` |
+| BW11 Protoss Stage III | `UseReturnToAiur {player, destroyedFirst[], routes[]}`, `UseUltimateSacrifice {player, sacrificed, areaIndex}`, `DeclineBonusOrderPlacement {player}` |
+
+**Inbound union growth:** `LeadershipCardResolution` (on `ChooseLeadershipCard.resolution`) gains
+`DestroysTransports {transports[]}` and `ChoosesPlanet {planet}`, both `@kind`-tagged. `ChoosesPlanet`
+has a single scalar component but is a sealed variant, so it stays an object
+(`{"@kind":"ChoosesPlanet","planet":"char"}`) rather than collapsing to a bare id.
+
+**New outbound shapes:** the composite id `ConquestPointTokenId {owner, index}` (on
+`ConquestPointTokenPlaced`, and keying the view's new `conquestPointTokens` map), and the plain record
+`ArmedLeadershipEffect {window, planets[]}` (on `LeadershipCardArmed` and in each player's new
+`armedLeadershipCards`). The view also gains `transportImmunity`, a `PlayerId → int` map, which encodes
+as an entry array like every map. One event pair is asymmetric: raw `FreeBuildClaimed {order}` is
+redacted on the stream to `FreeBuildClaimed {owner}`, the same narrowing `WorkersBuilt`/
+`TransportBuilt` already get. All the other new events are fully public, and their redacted
+form is the raw shape.
+
+**Pin `5124302` → `401b8b1` (rulesEngine #38, the Desperate Measures Event card):** one more command,
+`UseDesperateMeasures {player, order, card}` (110 → 111), played on a revealed special order in place
+of `ExecuteOrder`, so it is its own top-level command like `UseDoubleTime` rather than a
+`PlayEventCard` resolution. One more event, `DesperateMeasuresUsed {player, card, order}` (201 → 202),
+redacted verbatim. Catalog schema 74 → 75.
 >
 > **Engine M11 introduced the first inbound `org.pcollections`-typed fields**: `PlayEventCard.cards`
 > (`PVector<EventCardId>`, replacing the old single `EventCardId card`) and `UseSpecializedStrategy.

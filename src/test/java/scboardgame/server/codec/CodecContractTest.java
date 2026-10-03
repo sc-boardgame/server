@@ -30,8 +30,11 @@ import org.junit.jupiter.api.Test;
  * shape the reflective serializer can't walk, the <em>server build</em> fails naming the uncovered
  * variant, rather than shipping a runtime gap.
  *
- * <p>The verified surface counts as measured here (printed on run): {@code Command} = 99,
- * {@code RedactedEvent} = 173, {@code Rejection} = 191 (as of engine {@code e16f7ae}'s gap-fix
+ * <p>The verified surface counts as measured here (printed on run): {@code Command} = 111,
+ * {@code RedactedEvent} = 202, {@code Rejection} = 205 as of engine {@code 401b8b1} (the Desperate
+ * Measures Event card added one command and one event); 110/201/205 as of engine {@code 5124302} (BW10.11-BW10.13
+ * and the Stage III Leadership cards — see the per-constant notes below); 99/173/191 before that
+ * (as of engine {@code e16f7ae}'s gap-fix
  * catch-up, which added {@code RedactedEvent.WorkerMovedToUnavailablePool} and {@code
  * Rejection.UnitAlreadyMovedThisOrder} — up from 115/118 at M11.6, 26/54/52 at S2's original
  * writing, 40/70/80 at engine M8, 48/83/94 at engine M9, 48/83/96 at engine M10.1; this is the
@@ -63,8 +66,49 @@ class CodecContractTest {
      * explanation change). 56 new raw events, every one of them a plain record over ids/enums/
      * {@code Optional}/pcollections the reflective walker already handles. Nothing here needed a
      * serializer change — the assertion below is the whole cost.
+     *
+     * <p>173 -&gt; 201 picked up by moving {@code .engine-ref} from {@code 1af0191} to {@code
+     * 5124302}: 28 new raw events, each with a same-named redacted counterpart, so redaction stays
+     * variant-preserving. By engine commit:
+     * <ul>
+     *   <li>{@code c5e15ad} (BW10.12 Tactical Mastery): {@code ConquestPointTokenPlacementPending},
+     *       {@code ConquestPointTokenPlaced} — the latter carries the new composite id {@code
+     *       ConquestPointTokenId(PlayerId owner, int index)}, which encodes as an object like
+     *       {@code GuardTokenId};
+     *   <li>{@code deed455} (BW10.13 Khala Devotee): {@code OrderStackRotationChoicesOpened},
+     *       {@code OrderStackRotated}, {@code OrderStackRotationDeclined} — all public;
+     *   <li>{@code a85cc37} (BW10.11 Make Do With Little): {@code FreeBuildClaimed} — the one
+     *       <em>asymmetric</em> pair in this batch: raw {@code FreeBuildClaimed(OrderId order)} is
+     *       redacted to {@code FreeBuildClaimed(PlayerId owner)} by the engine's {@code
+     *       EventRedactor}, the same {@code OrderId}-to-owner narrowing {@code WorkersBuilt}/{@code
+     *       TransportBuilt} already get; the journal stores the raw form, the stream serves the
+     *       redacted one, and both shapes are walked below;
+     *   <li>{@code 5668de1}/{@code 8c4a09f}/{@code bb4ea70} (BW11 Stage III Leadership, Zerg/
+     *       Terran/Protoss, 4/10/8): the remaining 22 — Leadership-card arming/expiry ({@code
+     *       LeadershipCardArmed}, {@code ArmedLeadershipCardsExpired}, {@code
+     *       OrderExecutedAsSpecialByLeadershipCard}, {@code LeadershipBuildOrderFinished}),
+     *       Scorched Earth Policy's free units ({@code FreeUnitPlacementPending}, {@code
+     *       FreeLeadershipUnitPlaced}, {@code FreeUnitPlacementEnded}), Psi-Disruptor ({@code
+     *       PsiDisruptorPlanetChoicePending}, {@code PsiDisruptorImpossible}, {@code
+     *       PsiDisruptorPlanetChosen}, {@code PsiDisruptorRetreatResolved}, {@code
+     *       PsiDisruptorResolved}), and the rest ({@code ConquestPointsLost}, {@code
+     *       BuildingsGrantedByLeadershipCard}, {@code LeadershipCardResolutionPending}, {@code
+     *       TransportImmunityGranted}, {@code TransportImmunityCountedDown}, {@code
+     *       TransportsPlacedByLeadershipCard}, {@code UltimateSacrificeResolved}, {@code
+     *       VictoryChecksSkippedByLeadershipCard}, {@code DoubleOrderPlacementGranted}, {@code
+     *       BonusOrderPlacementDeclined}).
+     * </ul>
+     * New component shapes reached: {@code PMap<BuildingType, Integer>}, {@code PMap<PlayerId,
+     * PSet<LeadershipCardId>>} (both encode as entry arrays like every map) and the plain record
+     * {@code ArmedLeadershipEffect(Window, PSet<PlanetId>)} (an object, no {@code @kind}). The shape
+     * walks below reach every one of them with no serializer change.
+     *
+     * <p>201 -&gt; 202 picked up by moving {@code .engine-ref} from {@code 5124302} to {@code
+     * 401b8b1} (rulesEngine #38, the Desperate Measures Event card): {@code
+     * DesperateMeasuresUsed(PlayerId player, EventCardId card, OrderId order)}, redacted verbatim
+     * (fully public: the order is already revealed when the card is used).
      */
-    private static final int EVENT_SURFACE_COUNT = 173;
+    private static final int EVENT_SURFACE_COUNT = 202;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -92,8 +136,20 @@ class CodecContractTest {
      * new pause points (Leadership choice, hero placement/respawn/retaliation, Warp Gate
      * relocation, Recharge, forced destroy, Collateral Damage, the Defend order) plus the
      * ruleset-availability guard {@code ComponentNotAvailableUnderRuleset}.
+     *
+     * <p>191 -&gt; 205 picked up by moving {@code .engine-ref} from {@code 1af0191} to {@code
+     * 5124302}, 14 new variants, every one ending in a {@code RuleId} like the rest: {@code
+     * NoConquestPointTokenPlacementPending}, {@code IllegalConquestPointTokenArea} (BW10.12
+     * Tactical Mastery); {@code NoOrderStackOnPlanet} (BW10.13 Khala Devotee); {@code
+     * NoFreeBuildGranted}, {@code FreeBuildAlreadyUsed} (BW10.11 Make Do With Little); {@code
+     * OpponentOrderCapReached}, {@code OrderTypeOverrideNotGranted} (BW11 Zerg Stage III); {@code
+     * NoFreeUnitPlacementPending}, {@code IllegalFreeUnitType}, {@code
+     * NoPsiDisruptorDecisionPending}, {@code NoFriendlyUnitOnPlanet}, {@code
+     * PsiDisruptorRetreatUnitsMismatch} (BW11 Terran Stage III); {@code
+     * NoLeadershipCardResolutionPending}, {@code NoBonusOrderPlacementPending} (BW11 Protoss Stage
+     * III).
      */
-    private static final int REJECTION_SURFACE_COUNT = 191;
+    private static final int REJECTION_SURFACE_COUNT = 205;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
@@ -113,7 +169,14 @@ class CodecContractTest {
         // variants, all registered above under the "Brood War" heading. Note that the engine's
         // `Command.java` declares 101 records — `Upgrade.Building` and `Upgrade.Module` are nested
         // inside `PurchaseBuildingOrModule.Upgrade`, not permitted subtypes of `Command` itself.
-        assertEquals(99, permitted.size(), "verified Command surface count drifted from 99");
+        // 99 -> 110 with `.engine-ref` 1af0191 -> 5124302: PlaceConquestPointToken (BW10.12),
+        // BuildFreeWorker/BuildFreeTransport (BW10.11), RotateOrderStack/DeclineOrderStackRotation
+        // (BW10.13), PlaceFreeLeadershipUnit/ChoosePsiDisruptorPlanet/RetreatFromPsiDisruptor (BW11
+        // Terran Stage III) and UseReturnToAiur/UseUltimateSacrifice/DeclineBonusOrderPlacement
+        // (BW11 Protoss Stage III) — all registered in CommandCodec's matching block, which the
+        // two set-difference assertions above verify independently of this number.
+        // 110 -> 111 with `.engine-ref` 5124302 -> 401b8b1: UseDesperateMeasures (rulesEngine #38).
+        assertEquals(111, permitted.size(), "verified Command surface count drifted from 111");
     }
 
     @Test
@@ -125,7 +188,9 @@ class CodecContractTest {
         int count = RedactedEvent.class.getPermittedSubclasses().length;
         System.out.println("[contract] RedactedEvent permitted subtypes = " + count);
         // 117 -> 173: the Brood War arc — see EVENT_SURFACE_COUNT. RedactedEvent and raw Event
-        // stay numerically equal because redaction is still variant-preserving.
+        // stay numerically equal because redaction is still variant-preserving. 173 -> 201 with
+        // `.engine-ref` 1af0191 -> 5124302 — the 28 new variants are listed on EVENT_SURFACE_COUNT,
+        // and 201 -> 202 with 5124302 -> 401b8b1 (DesperateMeasuresUsed).
         assertEquals(EVENT_SURFACE_COUNT, count,
                 "verified RedactedEvent surface count drifted from " + EVENT_SURFACE_COUNT);
     }

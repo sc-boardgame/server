@@ -204,4 +204,30 @@
 # board — its only three units sit off-board on a Stage I Leadership card — so `PLAN-BG-040` gives
 # it no legal planet, it is not eliminated, and nothing removes it from the pending queue. Reported
 # upstream; it is a fifth position of the same family, not a regression of this move.
-f9501c2bdcb5d0c470ffe88a928aedb6bf737146
+#
+# ── 2026-10-03: engine pin moved forward to 5124302 (rulesEngine `main`) ────────────────────────
+# 1af0191 -> 881c8c9054753e7ce53c03554805ae35981ffc57, rulesEngine `main`'s current HEAD and a
+# clean fast-forward descendant of the old pin. Renovate's own move (server#16, to 1fc4e2c) failed
+# CI on exactly the alarm it should: `CodecContractTest` saw the raw Event surface grow past 173.
+#
+# What the commits carry: BW10.10-BW10.13 (Hasten The End, Make Do With Little, Tactical Mastery's
+# conquest-point tokens, Khala Devotee's order-stack rotation), the Zerg/Terran/Protoss Stage III
+# Leadership cards (BW11), the Brood War Event cards joining the catalog (rulesEngine #37), and the Encrypted Data
+# Chip/Xel'Naga Artifact effects (rulesEngine #43, a new `EventCardResolution` branch).
+# All additive on the wire: Command 99 -> 110 (11 `CommandCodec` registry lines), raw Event and
+# RedactedEvent 173 -> 201, Rejection 191 -> 205, catalog schema 65 -> 74. `GameState` gained
+# `conquestPointTokens` and `transportImmunity`, which only `GameStatusTest`'s hand-built state
+# had to absorb. See docs/api-reference.md for the new shapes.
+#
+# Verified: `./gradlew --no-daemon build` passes against a checkout of THIS EXACT SHA via the
+# ancestor-walk path (a detached `rulesEngine` worktree at 5124302 beside a `server` worktree).
+#
+# NOT VERIFIED FROM HERE: that 5124302 is present on Gitea — same caveat as every move above.
+#
+# ── 2026-10-03, same day: on to 401b8b1 (rulesEngine `main`) ────────────────────────────────────
+# 5124302 -> 14b96da17c6df44f04b9a3697aa4cb9d1390465b. `main` moved while the move above was being
+# pushed: rulesEngine #38 (the Desperate Measures Event card) adds `Command.UseDesperateMeasures`
+# and `Event`/`RedactedEvent.DesperateMeasuresUsed` and bumps the catalog schema 74 -> 75 (#44 is CI
+# only). One `CommandCodec` line; counts Command 111, raw Event and RedactedEvent 202, Rejection 205.
+# Verified the same way, against a rulesEngine worktree at THIS EXACT SHA.
+14b96da17c6df44f04b9a3697aa4cb9d1390465b

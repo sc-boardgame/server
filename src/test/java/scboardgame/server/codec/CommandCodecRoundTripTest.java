@@ -465,6 +465,41 @@ class CommandCodecRoundTripTest {
     }
 
     /**
+     * {@link EventCardResolution.ReceiveResourceTokensAndFreeTechnologyChoice} (engine {@code
+     * 5124302}, Encrypted Data Chip/Xel'Naga Artifact, BW11) — the first {@code EventCardResolution}
+     * branch carrying an {@code Optional} of an enum. Empty it is present-but-null; present it is
+     * the bare enum name.
+     */
+    @Test
+    void receiveResourceTokensAndFreeTechnologyChoiceRoundTripsItsOptionalEnum() {
+        Command.PlayEventCard chosen = new Command.PlayEventCard(PLAYER, new EventCardId(76),
+                new EventCardResolution.ReceiveResourceTokensAndFreeTechnologyChoice(
+                        Optional.of(ResourceType.GAS), true));
+        ObjectNode json = CommandCodec.encode(chosen);
+        JsonNode value = json.get("resolutions").get(0).get("value");
+        assertEquals("ReceiveResourceTokensAndFreeTechnologyChoice", value.get(OutboundJson.KIND_KEY).textValue());
+        assertEquals("GAS", value.get("chosenTokenType").textValue());
+        assertEquals(chosen, CommandCodec.decode(json));
+
+        Command.PlayEventCard unchosen = new Command.PlayEventCard(PLAYER, new EventCardId(77),
+                new EventCardResolution.ReceiveResourceTokensAndFreeTechnologyChoice(Optional.empty(), false));
+        ObjectNode unchosenJson = CommandCodec.encode(unchosen);
+        assertTrue(unchosenJson.get("resolutions").get(0).get("value").get("chosenTokenType").isNull(),
+                "an empty Optional is present-but-null");
+        assertEquals(unchosen, CommandCodec.decode(unchosenJson));
+    }
+
+    /**
+     * {@code UseDesperateMeasures} (rulesEngine #38, BW11) — a top-level Event-card command in the
+     * Double Time mould, played on a revealed special (gold) order in place of {@code ExecuteOrder}.
+     */
+    @Test
+    void useDesperateMeasuresRoundTrips() {
+        assertRoundTrips(new Command.UseDesperateMeasures(
+                PLAYER, new OrderId(PLAYER, OrderType.BUILD, true, 0), new EventCardId(73)));
+    }
+
+    /**
      * Engine commit {@code b7d2bc8} ("PlacePlanet.Attachment's existing-planet side now printed,
      * not compass") renamed {@code Attachment}'s middle component {@code existingSide} → {@code
      * existingPlanetPrintedSide}. The codec is generic over record components (reflection-driven,
@@ -744,6 +779,67 @@ class CommandCodecRoundTripTest {
         assertRoundTrips(new Command.UseInfestCommandCenterSwap(PLAYER, ORDER, new BaseId(PLAYER, 0)));
         assertRoundTrips(new Command.DeclineInfestCommandCenterSwap(PLAYER, ORDER));
         assertRoundTrips(new Command.UseHeroStartOfBattleAbility(PLAYER, ORDER, UNIT));
+    }
+
+    /**
+     * BW10.11-BW10.13 (Make Do With Little, Tactical Mastery, Khala Devotee) — engine {@code
+     * 1af0191} -> {@code 58b31f1}. No new id or container shape among them; pinned so a registry
+     * typo in any one shows up here rather than as a client's 400.
+     */
+    @Test
+    void theBw10LeadershipCardCommandsRoundTrip() {
+        OrderId build = new OrderId(PLAYER, OrderType.BUILD, false, 1);
+        assertRoundTrips(new Command.BuildFreeWorker(PLAYER, build));
+        assertRoundTrips(new Command.BuildFreeTransport(PLAYER, build, ROUTE));
+        assertRoundTrips(new Command.PlaceConquestPointToken(PLAYER, PLANET, 2));
+        assertRoundTrips(new Command.RotateOrderStack(PLAYER, PLANET));
+        assertRoundTrips(new Command.DeclineOrderStackRotation(PLAYER));
+    }
+
+    /**
+     * The Stage III Leadership cards' commands (BW11, Terran and Protoss). {@code
+     * RetreatFromPsiDisruptor} carries a {@code List<UnitId>} and {@code UseReturnToAiur} two
+     * {@code Set}s of different id kinds — including the empty set its "nothing destroyed first"
+     * case sends.
+     */
+    @Test
+    void theStageThreeLeadershipCardCommandsRoundTrip() {
+        assertRoundTrips(new Command.PlaceFreeLeadershipUnit(PLAYER, UNIT_DEF, PLANET, 1));
+        assertRoundTrips(new Command.ChoosePsiDisruptorPlanet(PLAYER, PLANET));
+        assertRoundTrips(new Command.RetreatFromPsiDisruptor(
+                PLAYER, List.of(UNIT, new UnitId(PLAYER, UNIT_DEF, 1)), ROUTE, 0));
+        assertRoundTrips(new Command.UseReturnToAiur(
+                PLAYER, Set.of(new TransportId(PLAYER, 0)), Set.of(ROUTE, new RouteId(6))));
+        assertRoundTrips(new Command.UseReturnToAiur(PLAYER, Set.of(), Set.of(ROUTE)));
+        assertRoundTrips(new Command.UseUltimateSacrifice(PLAYER, UNIT, 0));
+        assertRoundTrips(new Command.DeclineBonusOrderPlacement(PLAYER));
+    }
+
+    /**
+     * The two {@code LeadershipCardResolution} branches the Zerg Stage III cards added (engine
+     * {@code 5668de1}): {@code DestroysTransports(PSet<TransportId>)} (The Swarm Flies) and {@code
+     * ChoosesPlanet(PlanetId)} (Subtle Influence, Teeming Spawn). Both ride inside {@code
+     * ChooseLeadershipCard.resolution}'s {@code Optional} and must carry their {@code @kind}; the
+     * second is a single-scalar <em>sealed</em> record, so it must stay an object rather than
+     * collapsing to a bare planet id the way a plain id would.
+     */
+    @Test
+    void chooseLeadershipCardCarriesTheStageThreeResolutionBranches() {
+        Command destroys = new Command.ChooseLeadershipCard(PLAYER, LEADERSHIP_CARD, Optional.of(
+                new LeadershipCardResolution.DestroysTransports(
+                        HashTreePSet.from(List.of(new TransportId(new PlayerId("player2"), 1))))));
+        ObjectNode destroysJson = CommandCodec.encode(destroys);
+        assertEquals("DestroysTransports", destroysJson.get("resolution").get(OutboundJson.KIND_KEY).textValue());
+        assertEquals(destroys, CommandCodec.decode(destroysJson));
+
+        Command chooses = new Command.ChooseLeadershipCard(PLAYER, LEADERSHIP_CARD, Optional.of(
+                new LeadershipCardResolution.ChoosesPlanet(PLANET)));
+        ObjectNode choosesJson = CommandCodec.encode(chooses);
+        JsonNode resolution = choosesJson.get("resolution");
+        assertTrue(resolution.isObject(), "a sealed single-scalar variant stays an object");
+        assertEquals("ChoosesPlanet", resolution.get(OutboundJson.KIND_KEY).textValue());
+        assertEquals("Chau Sara", resolution.get("planet").textValue());
+        assertEquals(chooses, CommandCodec.decode(choosesJson));
     }
 
     @Test
