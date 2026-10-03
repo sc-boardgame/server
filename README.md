@@ -194,3 +194,11 @@ The build order, the decisions behind it and the CI/CD topology are in
 - [`charts/sc-game-server/README.md`](charts/sc-game-server/README.md) — the chart's values
   reference and the five details that fail quietly if they are changed.
 - [`summarization.md`](summarization.md) — onboarding guide for AI agents.
+
+## Releasing
+
+Merging release-please's release PR tags the release, and Gitea publishes it. Renovate keeps
+`.engine-ref` current through `fix(deps)` PRs. Use conventional commit subjects (`feat:`, `fix:`,
+…), or a change never triggers a release. Which release PRs to merge across the repos, and in
+which order, is in [the cross-repo release
+guide](https://github.com/sc-boardgame/manager/blob/master/docs/releasing.md).
