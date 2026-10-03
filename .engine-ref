@@ -239,4 +239,10 @@
 # branches, `DefendOrderChoice` and `ExecuteLeadershipCardChoice`; `Frame.DefendFrame` gains a
 # leading `player`; `Skirmish` gains `revealedFinalHealth`; catalog schema 75 -> 79. Rejection count
 # unchanged at 205. Verified against a rulesEngine worktree at THIS EXACT SHA.
-6c1d5facf9f6f6de21fd44c474c41d6b5930aba5
+#
+# ── 2026-10-03: on to 41fbf06 (rulesEngine `main`) ────────────────────────────────────────────
+# 6e614ce -> 0d606a1c3586a880453e0da6154b335c73c1e759, engine defects found by seeded random
+# playouts (#45). No wire-shape change: command/event/rejection counts and catalog schema unchanged;
+# PlaceHero/HeroPlacementImpossible only widen when they apply. Verified against a rulesEngine
+# worktree at THIS EXACT SHA.
+0d606a1c3586a880453e0da6154b335c73c1e759
