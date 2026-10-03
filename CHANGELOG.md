@@ -1,0 +1,10 @@
+# Changelog
+
+## [0.3.15](https://github.com/sc-boardgame/server/compare/v0.3.14...v0.3.15) (2026-10-03)
+
+
+### Bug Fixes
+
+* **ci:** make Renovate's pin commits conventional in every repo ([a377fa9](https://github.com/sc-boardgame/server/commit/a377fa97ea61789bf810c7a60727579932211418))
+* support rulesEngine 401b8b1 (order-stack rotation, Stage III leadership, BW events) ([#21](https://github.com/sc-boardgame/server/issues/21)) ([cd0b650](https://github.com/sc-boardgame/server/commit/cd0b650bb8c881125e888ed747ab1aaad664b07f))
+* support rulesEngine 6e614ce (Subtle Planning, Heroic Strategy, Fortified Position, Inspiring Leadership) ([#22](https://github.com/sc-boardgame/server/issues/22)) ([5e732ac](https://github.com/sc-boardgame/server/commit/5e732ac8267d74ab411b9eb6491f60e3a29b5242))
