@@ -245,4 +245,13 @@
 # playouts (#45). No wire-shape change: command/event/rejection counts and catalog schema unchanged;
 # PlaceHero/HeroPlacementImpossible only widen when they apply. Verified against a rulesEngine
 # worktree at THIS EXACT SHA.
-0d606a1c3586a880453e0da6154b335c73c1e759
+#
+# ── 2026-10-03: on to 42a5e5d (rulesEngine `main`) ────────────────────────────────────────────
+# 41fbf06 -> aac95e28e006be52d31bdaf381f83c7c30c79184, Collateral Damage after all skirmishes
+# (#46, `KEY-BW-240` timing gap-fix). Wire change: `Event`/`RedactedEvent.
+# CollateralDamageChoiceAwaited` is removed, replaced by `CollateralDamageTriggered` and
+# `CollateralDamageResolved` (204 -> 205); `Frame.BattleFrame` gains a trailing
+# `triggeredCollateralDamage`; `AbilityPause.Kind.COLLATERAL_DAMAGE` is gone. Command (112),
+# Rejection (205) and catalog schema unchanged, so no `CommandCodec` line. Verified against a
+# rulesEngine checkout at THIS EXACT SHA.
+aac95e28e006be52d31bdaf381f83c7c30c79184

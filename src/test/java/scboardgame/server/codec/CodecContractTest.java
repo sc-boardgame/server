@@ -31,7 +31,9 @@ import org.junit.jupiter.api.Test;
  * variant, rather than shipping a runtime gap.
  *
  * <p>The verified surface counts as measured here (printed on run): {@code Command} = 112,
- * {@code RedactedEvent} = 204, {@code Rejection} = 205 as of engine {@code 6e614ce} (Subtle
+ * {@code RedactedEvent} = 205, {@code Rejection} = 205 as of engine {@code 42a5e5d} (Collateral
+ * Damage's one awaited-choice event split into a triggered and a resolved event); 112/204/205 as
+ * of engine {@code 6e614ce} (Subtle
  * Planning added one command and one event, Inspiring Leadership one event); 111/202/205 as of
  * engine {@code 401b8b1} (the Desperate Measures Event card added one command and one event); 110/201/205 as of engine {@code 5124302} (BW10.11-BW10.13
  * and the Stage III Leadership cards — see the per-constant notes below); 99/173/191 before that
@@ -114,8 +116,14 @@ class CodecContractTest {
      * {@code UnusedLeadershipCardExecuted(PlayerId player, EventCardId eventCard, LeadershipCardId
      * card, boolean keptInPlayArea)} (Inspiring Leadership, #42), both redacted verbatim. Fortified
      * Position (#40) reuses {@code DefendOrderBegan}; Heroic Strategy (#41) adds no event.
+     *
+     * <p>204 -&gt; 205 picked up by moving {@code .engine-ref} from {@code 41fbf06} to {@code
+     * 42a5e5d} (rulesEngine #46, Collateral Damage after all skirmishes): {@code
+     * CollateralDamageChoiceAwaited} is removed and replaced by {@code CollateralDamageTriggered} and
+     * {@code CollateralDamageResolved} (raw form {@code (OrderId, TriggeredCollateralDamage)},
+     * redacted to {@code (int skirmishIndex, BattleSide side)}).
      */
-    private static final int EVENT_SURFACE_COUNT = 204;
+    private static final int EVENT_SURFACE_COUNT = 205;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -199,7 +207,8 @@ class CodecContractTest {
         // stay numerically equal because redaction is still variant-preserving. 173 -> 201 with
         // `.engine-ref` 1af0191 -> 5124302 — the 28 new variants are listed on EVENT_SURFACE_COUNT,
         // and 201 -> 202 with 5124302 -> 401b8b1 (DesperateMeasuresUsed), and 202 -> 204 with
-        // 401b8b1 -> 6e614ce (SubtlePlanningUsed, UnusedLeadershipCardExecuted).
+        // 401b8b1 -> 6e614ce (SubtlePlanningUsed, UnusedLeadershipCardExecuted), and 204 -> 205
+        // with 41fbf06 -> 42a5e5d (CollateralDamageChoiceAwaited -> Triggered + Resolved).
         assertEquals(EVENT_SURFACE_COUNT, count,
                 "verified RedactedEvent surface count drifted from " + EVENT_SURFACE_COUNT);
     }

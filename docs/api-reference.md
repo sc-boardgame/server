@@ -382,6 +382,16 @@ Rejection count unchanged at 205. Still no codec machinery — one `CommandCodec
 | #41 Heroic Strategy | No command or event. `Skirmish` (in the battle frame of the view) gains a trailing `revealedFinalHealth`, a `BattleSide → int` map (an entry array like every map), empty until `SkirmishCardsRevealed` folds. New catalog `EventCardEffect.GrantsBattleAbilities` and `GainCondition` branches `OwnFrontLineIsAnyHero`, `ExceedsOpposingHealthBy {margin}`, `AnyOf {anyOf[]}`. |
 | #40 Fortified Position | New `EventCardResolution` branch `DefendOrderChoice {planet, areaIndex}` on `PlayEventCard`; the card reuses `DefendOrderBegan` and the existing Defend commands from Regrouping Step 8. `Frame.DefendFrame` gains a **leading** `player` field: `{player, planet, areaIndex, movedThisOrder[]}`. |
 | #42 Inspiring Leadership | New `EventCardResolution` branch `ExecuteLeadershipCardChoice {card, placements[]}`, each placement a plain record `{planet, areaIndex, destroyedForFigure: UnitId \| null}` (no `@kind`). New event `UnusedLeadershipCardExecuted {player, eventCard, card, keptInPlayArea}`, redacted verbatim (202 → 204 with Subtle Planning's). |
+
+**Pin `41fbf06` → `42a5e5d` (rulesEngine #46, Collateral Damage after all skirmishes):** Collateral
+Damage is now triggered during a skirmish but chosen only once every skirmish of the battle has
+resolved (attacker's entries first). Event `CollateralDamageChoiceAwaited` is removed and replaced by
+`CollateralDamageTriggered {order, triggered}` and `CollateralDamageResolved {order, resolved}` (204 →
+205), where `triggered`/`resolved` is the plain record `TriggeredCollateralDamage {skirmishIndex,
+side}`; both are redacted to `{skirmishIndex, side}`. The battle frame gains a trailing
+`triggeredCollateralDamage` array of those records, and `AbilityPause.Kind` loses
+`COLLATERAL_DAMAGE`. `ChooseCollateralDamageTarget`'s shape is unchanged, so no codec line moves;
+Command, Rejection and catalog schema are unchanged.
 >
 > **Engine M11 introduced the first inbound `org.pcollections`-typed fields**: `PlayEventCard.cards`
 > (`PVector<EventCardId>`, replacing the old single `EventCardId card`) and `UseSpecializedStrategy.
