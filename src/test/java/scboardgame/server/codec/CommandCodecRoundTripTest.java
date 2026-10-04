@@ -173,6 +173,8 @@ class CommandCodecRoundTripTest {
         // Event-card effects (M11.1-M11.6).
         assertRoundTrips(new Command.UseEventCardStartOfBattleAbility(PLAYER, ORDER, new EventCardId(30)));
         assertRoundTrips(new Command.UseRetreatEventCard(PLAYER, ORDER, new EventCardId(31), 1));
+        assertRoundTrips(new Command.UseRetreatEventCard(
+                PLAYER, ORDER, new EventCardId(31), 1, List.of(UNIT, new UnitId(PLAYER, UNIT_DEF, 3))));
         assertRoundTrips(new Command.UseAdaptiveStrategy(PLAYER, ORDER, 0, new EventCardId(32)));
         assertRoundTrips(new Command.ChooseAdaptiveStrategyCard(PLAYER, ORDER, 0, new CardId(33)));
         assertRoundTrips(new Command.UseIndustrialStrategy(PLAYER, new EventCardId(34), PAYMENT));

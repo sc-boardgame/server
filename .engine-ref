@@ -254,4 +254,11 @@
 # `triggeredCollateralDamage`; `AbilityPause.Kind.COLLATERAL_DAMAGE` is gone. Command (112),
 # Rejection (205) and catalog schema unchanged, so no `CommandCodec` line. Verified against a
 # rulesEngine checkout at THIS EXACT SHA.
-aac95e28e006be52d31bdaf381f83c7c30c79184
+#
+# ── 2026-10-04: on to c97ca3f (rulesEngine `main`) ────────────────────────────────────────────
+# 42a5e5d -> 049b74bcccb00ad7205c0f63d934ab9cc7222d1d, rulesEngine #47-#55 fixes. Wire change:
+# `Rejection.UnitAlreadyInArea` added (205 -> 206); `Command.UseRetreatEventCard` gains a
+# trailing `units` survivor order.
+# Event surface (205) and catalog schema unchanged. Verified against a rulesEngine checkout at
+# THIS EXACT SHA.
+049b74bcccb00ad7205c0f63d934ab9cc7222d1d

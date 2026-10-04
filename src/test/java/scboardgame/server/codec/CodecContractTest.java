@@ -163,8 +163,11 @@ class CodecContractTest {
      * PsiDisruptorRetreatUnitsMismatch} (BW11 Terran Stage III); {@code
      * NoLeadershipCardResolutionPending}, {@code NoBonusOrderPlacementPending} (BW11 Protoss Stage
      * III).
+     *
+     * <p>205 -&gt; 206 with {@code .engine-ref} {@code 42a5e5d} -&gt; {@code c97ca3f}: {@code
+     * UnitAlreadyInArea} (rulesEngine #48, a move into the area the unit already stands in).
      */
-    private static final int REJECTION_SURFACE_COUNT = 205;
+    private static final int REJECTION_SURFACE_COUNT = 206;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {

@@ -392,6 +392,12 @@ side}`; both are redacted to `{skirmishIndex, side}`. The battle frame gains a t
 `triggeredCollateralDamage` array of those records, and `AbilityPause.Kind` loses
 `COLLATERAL_DAMAGE`. `ChooseCollateralDamageTarget`'s shape is unchanged, so no codec line moves;
 Command, Rejection and catalog schema are unchanged.
+
+**Pin `42a5e5d` → `c97ca3f` (rulesEngine #47–#55):** `UseRetreatEventCard` gains a trailing
+`units` array, the player's survivor priority order when the destination can't take every unit
+(empty for the engine's default order). New rejection `UnitAlreadyInArea {unit, planet,
+areaIndex, rule}` for a move into the area a unit already stands in (205 → 206). Event surface and
+catalog schema are unchanged.
 >
 > **Engine M11 introduced the first inbound `org.pcollections`-typed fields**: `PlayEventCard.cards`
 > (`PVector<EventCardId>`, replacing the old single `EventCardId card`) and `UseSpecializedStrategy.
