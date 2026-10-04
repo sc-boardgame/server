@@ -261,4 +261,10 @@
 # trailing `units` survivor order.
 # Event surface (205) and catalog schema unchanged. Verified against a rulesEngine checkout at
 # THIS EXACT SHA.
-049b74bcccb00ad7205c0f63d934ab9cc7222d1d
+#
+# ── 2026-10-04: on to 10025ed (rulesEngine `main`) ────────────────────────────────────────────
+# c97ca3f -> f31923026b43bc62860cdf7fffaaec995567aa79, rulesEngine #56/#57. `PlayerView` gains
+# `eventDeckTopStage` (the Event deck's top card's printed stage, null when empty), encoded by
+# the generic record walk with no codec change. Command (112), Event (205), Rejection (206) and
+# catalog schema unchanged. Verified against a rulesEngine checkout at THIS EXACT SHA.
+f31923026b43bc62860cdf7fffaaec995567aa79
