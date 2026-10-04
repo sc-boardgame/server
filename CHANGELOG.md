@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.18](https://github.com/sc-boardgame/server/compare/v0.3.17...v0.3.18) (2026-10-04)
+
+
+### Bug Fixes
+
+* **deps:** update rulesEngine pin to c97ca3f ([#27](https://github.com/sc-boardgame/server/issues/27)) ([0e5a14d](https://github.com/sc-boardgame/server/commit/0e5a14d8ad82e673d63f9a9d69ee4be018037cb9))
+
 ## [0.3.17](https://github.com/sc-boardgame/server/compare/v0.3.16...v0.3.17) (2026-10-03)
 
 
