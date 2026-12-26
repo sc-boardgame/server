@@ -81,7 +81,7 @@ env:
   # over the network — see the "Install the JDK and Gradle" step for the measurement behind that.
   JDK_IMAGE: eclipse-temurin:25-jdk
   # Must stay in step with gradle/wrapper/gradle-wrapper.properties; the build step asserts it.
-  GRADLE_IMAGE: gradle:8.14.0-jdk24
+  GRADLE_IMAGE: gradle:9.9.4-jdk25
   # The runner pod's network MTU. Kaniko's container is put on a network built to match it —
   # see the "Build & push" step, which explains why that is load-bearing and not tuning.
   POD_MTU: 1400
