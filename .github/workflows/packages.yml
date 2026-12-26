@@ -1,0 +1,118 @@
+name: packages
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    if: ${{ github.server_url == 'https://github.com' }}
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: server
+            context: .
+            dockerfile: server/Dockerfile
+    steps:
+      - name: Checkout server
+        uses: actions/checkout@v4
+        with:
+          path: server
+          fetch-depth: 0
+
+      - name: Resolve the engine revision
+        id: engine
+        run: |
+          set -euo pipefail
+          REF="$(grep -vE '^\s*(#|$)' server/.engine-ref | head -n1 | tr -d '[:space:]')"
+          [ -n "$REF" ] || { echo "::error::server/.engine-ref names no revision"; exit 1; }
+          echo "REF=$REF" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout rulesEngine (sibling dependency)
+        uses: actions/checkout@v4
+        with:
+          repository: sc-boardgame/rulesEngine
+          ref: ${{ steps.engine.outputs.REF }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN || github.token }}
+          path: rulesEngine
+          fetch-depth: 0
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+          labels: |
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
+
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          sbom: true
+          provenance: mode=max
+
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  chart:
+    needs: images
+    runs-on: ubuntu-latest
+    if: ${{ github.server_url == 'https://github.com' && github.ref_type == 'tag' }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+
+      - name: Package and push the chart
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG_NAME#v}"
+          echo "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$' \
+            || { echo "::warning::tag '$TAG_NAME' is not semver, chart skipped"; exit 0; }
+          yq -i '.image.registry = "ghcr.io" | .imagePullSecrets = []' charts/sc-game-server/values.yaml
+          for values in charts/sc-game-server/ci/*-values.yaml; do
+            helm lint charts/sc-game-server --strict -f "$values"
+          done
+          helm package charts/sc-game-server --version "$VERSION" --app-version "$VERSION" --destination dist
+          echo "${{ secrets.GITHUB_TOKEN }}" \
+            | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          helm push "dist/sc-game-server-$VERSION.tgz" "oci://ghcr.io/${{ github.repository_owner }}/charts"
+          {
+            echo "### Chart"
+            echo "\`helm install sc-game-server oci://ghcr.io/${{ github.repository_owner }}/charts/sc-game-server --version $VERSION\`"
+          } >> "$GITHUB_STEP_SUMMARY"

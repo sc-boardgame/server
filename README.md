@@ -1,7 +1,12 @@
 # SC Board Game — Single-Game Server
 
+[![CI](https://github.com/sc-boardgame/server/actions/workflows/ci.yml/badge.svg)](https://github.com/sc-boardgame/server/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/sc-boardgame/server/actions/workflows/codeql.yml/badge.svg)](https://github.com/sc-boardgame/server/security/code-scanning)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/sc-boardgame/server/badge)](https://scorecard.dev/viewer/?uri=github.com/sc-boardgame/server)
+[![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+
 A thin, stateful HTTP/streaming server that wraps **one** running instance of the
-[`rulesEngine`](../rulesEngine) and exposes it over the network: players connect, submit
+[`rulesEngine`](https://github.com/sc-boardgame/rulesEngine) and exposes it over the network: players connect, submit
 commands, and stream events for that one game.
 
 ## What it solves
@@ -150,7 +155,7 @@ with — flipping `SCBG_BROODWAR` will not convert an existing game.
 
 The server also ships as a **Helm chart**, [`charts/sc-game-server`](charts/sc-game-server) — one
 release per game, published to Harbor as an OCI artifact by the pipeline in `.gitea/workflows/`. It
-is what the [`manager`](../manager) instantiates when someone clicks "create game": an Argo CD
+is what the [`manager`](https://github.com/sc-boardgame/manager) instantiates when someone clicks "create game": an Argo CD
 `Application` per game, carrying the roster, ruleset, seed and token `Secret` as inline values.
 
 ```sh
@@ -202,3 +207,8 @@ Merging release-please's release PR tags the release, and Gitea publishes it. Re
 …), or a change never triggers a release. Which release PRs to merge across the repos, and in
 which order, is in [the cross-repo release
 guide](https://github.com/sc-boardgame/manager/blob/master/docs/releasing.md).
+
+## License
+
+[AGPL-3.0-or-later](LICENSE). Unofficial fan project, not affiliated with Blizzard
+Entertainment or Fantasy Flight Games; see [NOTICE](NOTICE).
