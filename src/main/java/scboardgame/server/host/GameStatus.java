@@ -75,8 +75,8 @@ public record GameStatus(int round, Phase phase, Optional<PlayerId> currentPlaye
     /**
      * The topmost frame that answers the "whose turn is it" question at all, and its answer —
      * which may itself be "nobody". The distinction matters: a frame that <em>declines</em> the
-     * question ({@code null}) is scanned past, a frame that <em>answers</em> it with {@code
-     * Optional.empty()} ends the scan. Only {@link #playerOf}'s {@code default} arm — the sub-frames
+     * question (no {@link Answer}) is scanned past, a frame that <em>answers</em> it with
+     * "nobody" ends the scan. Only {@link #answerOf}'s {@code default} arm — the sub-frames
      * that deliberately don't duplicate their enclosing frame's current player ({@code
      * BuildFrame}/{@code MobilizeFrame}/{@code ResearchFrame}/…) — declines.
      *
@@ -92,33 +92,32 @@ public record GameStatus(int round, Phase phase, Optional<PlayerId> currentPlaye
      * from either ends the scan either way — they are always the last element.
      */
     private static Optional<PlayerId> currentPlayerOf(PVector<Frame> stack) {
-        for (int i = 0; i < stack.size(); i++) {
-            Optional<PlayerId> player = playerOf(stack.get(i));
-            if (player != null) {
-                return player;
+        for (Frame frame : stack) {
+            Optional<Answer> answer = answerOf(frame);
+            if (answer.isPresent()) {
+                return answer.get().player();
             }
         }
         return Optional.empty();
     }
 
+    /** A frame's answer to "whose turn is it", which may be "nobody". */
+    private record Answer(Optional<PlayerId> player) {
+    }
+
     /**
-     * Whose turn {@code frame} says it is, or {@code null} — deliberately not {@code
-     * Optional.empty()} — if this frame kind doesn't answer the question at all and the scan should
-     * keep descending. See {@link #currentPlayerOf}.
+     * Whose turn {@code frame} says it is, or empty if this frame kind doesn't answer the question
+     * at all and the scan should keep descending. See {@link #currentPlayerOf}.
      */
-    private static Optional<PlayerId> playerOf(Frame frame) {
+    private static Optional<Answer> answerOf(Frame frame) {
         return switch (frame) {
-            case Frame.ExecutionFrame f -> Optional.of(f.current());
-            case Frame.PlanningFrame f -> f.pending().isEmpty()
-                    ? Optional.empty()
-                    : Optional.of(f.pending().get(0));
-            case Frame.SetupFrame f -> f.pendingBaseDecision()
+            case Frame.ExecutionFrame f -> Optional.of(new Answer(Optional.of(f.current())));
+            case Frame.PlanningFrame f -> Optional.of(new Answer(f.pending().stream().findFirst()));
+            case Frame.SetupFrame f -> Optional.of(new Answer(f.pendingBaseDecision()
                     .map(Frame.PendingBaseDecision::player)
-                    .or(() -> f.pendingZAxisRoutePlacement().isEmpty()
-                            ? Optional.empty()
-                            : Optional.of(f.pendingZAxisRoutePlacement().get(0)));
-            case Frame.BattleFrame f -> battlePlayerOf(f);
-            default -> null;
+                    .or(() -> f.pendingZAxisRoutePlacement().stream().findFirst())));
+            case Frame.BattleFrame f -> Optional.of(new Answer(battlePlayerOf(f)));
+            default -> Optional.empty();
         };
     }
 
