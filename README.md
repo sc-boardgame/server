@@ -3,6 +3,7 @@
 [![CI](https://github.com/sc-boardgame/server/actions/workflows/ci.yml/badge.svg)](https://github.com/sc-boardgame/server/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/sc-boardgame/server/actions/workflows/codeql.yml/badge.svg)](https://github.com/sc-boardgame/server/security/code-scanning)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/sc-boardgame/server/badge)](https://scorecard.dev/viewer/?uri=github.com/sc-boardgame/server)
+[![Security Rating](https://sonarcloud.io/api/project_badges/measure?project=sc-boardgame_server&metric=security_rating)](https://sonarcloud.io/summary/overall?id=sc-boardgame_server)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
 A thin, stateful HTTP/streaming server that wraps **one** running instance of the
