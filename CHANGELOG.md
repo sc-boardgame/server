@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.21](https://github.com/sc-boardgame/server/compare/v0.3.20...v0.3.21) (2026-12-26)
+
+
+### Bug Fixes
+
+* use Gradle 9.9.4 in the Gitea build ([#52](https://github.com/sc-boardgame/server/issues/52)) ([e11c2c8](https://github.com/sc-boardgame/server/commit/e11c2c81123c68f4044cea382bfe2ea156930ab6))
+
 ## [0.3.20](https://github.com/sc-boardgame/server/compare/v0.3.19...v0.3.20) (2026-12-26)
 
 
