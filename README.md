@@ -159,7 +159,7 @@ is what the [`manager`](https://github.com/sc-boardgame/manager) instantiates wh
 `Application` per game, carrying the roster, ruleset, seed and token `Secret` as inline values.
 
 ```sh
-helm install game-9f3c1a2b oci://registry.example.com/sc-boardgame/sc-game-server \
+helm install game-9f3c1a2b oci://ghcr.io/sc-boardgame/charts/sc-game-server \
   --version 0.1.0 -n sc-games -f my-game.yaml
 ```
 

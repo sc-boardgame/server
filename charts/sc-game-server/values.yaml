@@ -1,8 +1,8 @@
 # ─────────────────────────────────────────────────────────────────────────────────────────────
 # sc-game-server — one release per game.
 #
-# Defaults target the COPJO single-node OpenShift cluster (api.example.com): Harbor at
-# registry.example.com, apps on *.apps.example.com, `restricted-v2` SCC (arbitrary UID).
+# Defaults target a single-node OpenShift cluster with the
+# `restricted-v2` SCC (arbitrary UID).
 # Everything cluster-specific is a value, so the same chart renders on vanilla Kubernetes with
 # route.enabled=false / ingress.enabled=true.
 #
@@ -169,7 +169,7 @@ writableVolumes:
 # ── Resources ────────────────────────────────────────────────────────────────────────────────
 # REQUESTS ARE A RESERVATION, AND ON A SINGLE NODE THE RESERVATION IS THE FLEET SIZE. The
 # scheduler subtracts `requests` from allocatable whether or not the process ever uses it, so
-# an over-sized request buys nothing and costs a seat. Measured on example.com across ten games
+# an over-sized request buys nothing and costs a seat. Measured across ten games
 # aged from minutes to 19 days, a game server sits at **1-2m CPU and 121-188Mi RSS** — an idle
 # JVM holding a folded journal and an SSE feed. The original 100m/512Mi was a guess made before
 # there was anything to measure; it capped the node at ~24 games, which is how the fleet ran

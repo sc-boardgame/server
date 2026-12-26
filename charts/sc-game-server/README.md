@@ -9,7 +9,7 @@ game carrying this chart's values inline. Nothing here syncs anything; the chart
 Harbor as an OCI artifact and the manager references it by version.
 
 ```
-oci://registry.example.com/sc-boardgame/sc-game-server
+oci://ghcr.io/sc-boardgame/charts/sc-game-server
 ```
 
 ## What it renders
@@ -31,7 +31,7 @@ database schema. See "What this chart does not do".
 ## Quick use
 
 ```sh
-helm install game-9f3c1a2b oci://registry.example.com/sc-boardgame/sc-game-server \
+helm install game-9f3c1a2b oci://ghcr.io/sc-boardgame/charts/sc-game-server \
   --version 0.1.0 -n sc-games -f my-game.yaml
 ```
 

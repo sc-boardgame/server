@@ -53,7 +53,7 @@ cleanly and serves the wrong game — the worst available failure mode.
 ## 2. Decisions
 
 **D1 — The chart ships as an OCI artifact in Harbor, versioned, and is never synced from git.**
-`oci://registry.example.com/sc-boardgame/sc-game-server`, `targetRevision: <semver>`. The
+`oci://ghcr.io/sc-boardgame/charts/sc-game-server`, `targetRevision: <semver>`. The
 cluster's standing convention (commit `values.yaml` to `gitea_admin/gitops`, reference it from a
 multi-source `Application`) is right for a handful of long-lived apps and wrong for a fleet of
 short-lived parameterised ones — the manager's D3 already recorded that, and an OCI chart is the
@@ -431,7 +431,7 @@ so they get proven first, on the smallest possible thing.
 
 **Exit criterion for the whole plan:** tag `server` at `v0.1.0`; the Gitea pipeline builds
 `registry.example.com/sc-boardgame/server:0.1.0-<sha8>` and pushes
-`oci://registry.example.com/sc-boardgame/sc-game-server:0.1.0`; a hand-written Argo CD
+`oci://ghcr.io/sc-boardgame/charts/sc-game-server:0.1.0`; a hand-written Argo CD
 `Application` carrying exactly the `valuesObject` from
 [`contracts.md`](../../../../manager/docs/implementation/contracts.md) §4 brings up a three-player
 game in `sc-games`; `curl https://game-xxxx.apps.example.com/api/meta` reports that roster; a seat
