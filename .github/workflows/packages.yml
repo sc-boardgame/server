@@ -79,6 +79,8 @@ jobs:
           provenance: mode=max
 
       - uses: actions/attest-build-provenance@v2
+        # Not available for private repos on the current plan.
+        if: ${{ !github.event.repository.private }}
         with:
           subject-name: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
           subject-digest: ${{ steps.build.outputs.digest }}
