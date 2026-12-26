@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.20](https://github.com/sc-boardgame/server/compare/v0.3.19...v0.3.20) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** update the engine pin and dependencies, build with Java 25 ([#50](https://github.com/sc-boardgame/server/issues/50)) ([fbaf5a8](https://github.com/sc-boardgame/server/commit/fbaf5a8e38a9c1cdcccd6a1c7f6c2c323f4015d3))
+
 ## [0.3.19](https://github.com/sc-boardgame/server/compare/v0.3.18...v0.3.19) (2026-12-26)
 
 
