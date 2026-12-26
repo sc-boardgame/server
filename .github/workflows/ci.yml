@@ -16,10 +16,9 @@ name: CI
 # — and the engine revision comes from `.engine-ref`, exactly as .gitea/workflows/build-publish.yml
 # resolves it. Read that file's header for why the pin exists and what moving it means.
 #
-# ── Required GitHub configuration (Settings -> Secrets and variables -> Actions) ─────────────
-#   Secret    SIBLING_REPO_TOKEN   a token that can READ sc-boardgame/rulesEngine. The default
-#                                  GITHUB_TOKEN is scoped to THIS repository only and cannot read
-#                                  a second private repo, so the sibling checkout needs its own.
+# ── GitHub configuration (Settings -> Secrets and variables -> Actions) ─────────────
+#   Secret    SIBLING_REPO_TOKEN   optional; reads the sibling repo while it is private. Pull
+#                                  requests from forks do not get it and use the default token.
 #   Variable  RULES_ENGINE_REPO    optional; defaults to sc-boardgame/rulesEngine
 #   Variable  RULES_ENGINE_REF     optional; overrides .engine-ref for a one-off build
 
@@ -70,21 +69,6 @@ jobs:
           path: server
           fetch-depth: 0 # generateBuildInfo shells out to `git describe`
 
-      - name: Check the sibling-repo token is configured
-        env:
-          SIBLING_REPO_TOKEN: ${{ secrets.SIBLING_REPO_TOKEN }}
-        run: |
-          set -euo pipefail
-          # Without this the next step fails as "Repository not found", which reads like the repo
-          # was deleted rather than like a missing secret. Say what is actually wrong.
-          [ -n "${SIBLING_REPO_TOKEN}" ] || {
-            echo "::error::SIBLING_REPO_TOKEN is not set. This repo cannot compile without a" \
-                 "checkout of the private sc-boardgame/rulesEngine beside it, and the default" \
-                 "GITHUB_TOKEN cannot read another repository. Add a read-scoped token as the" \
-                 "SIBLING_REPO_TOKEN secret."
-            exit 1
-          }
-
       - name: Resolve the engine revision
         id: engine
         run: |
@@ -104,7 +88,7 @@ jobs:
         with:
           repository: ${{ vars.RULES_ENGINE_REPO || 'sc-boardgame/rulesEngine' }}
           ref: ${{ steps.engine.outputs.REF }}
-          token: ${{ secrets.SIBLING_REPO_TOKEN }}
+          token: ${{ secrets.SIBLING_REPO_TOKEN || github.token }}
           path: rulesEngine
           fetch-depth: 0
 
