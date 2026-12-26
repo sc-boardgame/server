@@ -2,7 +2,7 @@
 
 Read [`README.md`](README.md) and [`docs/`](docs). The server builds against a checkout of [rulesEngine](https://github.com/sc-boardgame/rulesEngine) next to it, at the revision pinned in [`.engine-ref`](.engine-ref).
 
-A Java 24 JDK, and Docker for the Testcontainers-based persistence tests.
+A Java 25 JDK, and Docker for the Testcontainers-based persistence tests.
 
 ```sh
 git clone https://github.com/sc-boardgame/rulesEngine ../rulesEngine   # then check out the SHA in .engine-ref

@@ -267,4 +267,7 @@
 # `eventDeckTopStage` (the Event deck's top card's printed stage, null when empty), encoded by
 # the generic record walk with no codec change. Command (112), Event (205), Rejection (206) and
 # catalog schema unchanged. Verified against a rulesEngine checkout at THIS EXACT SHA.
-f31923026b43bc62860cdf7fffaaec995567aa79
+#
+# ── 2026-12-26: on to 88ebcca (rulesEngine `main`) ────────────────────────────────────────────
+# 10025ed -> 9d2240d2fdd229463cf0c90abe243acdf835a63d. No wire change; the engine now builds with Java 25.
+9d2240d2fdd229463cf0c90abe243acdf835a63d

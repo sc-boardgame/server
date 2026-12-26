@@ -9,7 +9,7 @@ java {
     toolchain {
         // Must match the engine's toolchain exactly (see settings.gradle.kts) — a mismatch
         // breaks the composite build.
-        languageVersion = JavaLanguageVersion.of(24)
+        languageVersion = JavaLanguageVersion.of(25)
     }
 }
 
@@ -29,25 +29,25 @@ dependencies {
 
     // Javalin logs request-handler exceptions through SLF4J; without a provider they vanish
     // into the NOP logger and a 500 leaves no trace. simple = stderr, zero config.
-    runtimeOnly("org.slf4j:slf4j-simple:2.0.17")
+    runtimeOnly("org.slf4j:slf4j-simple:2.0.20")
 
     // The engine declares this as `implementation` (non-transitive), but its own public facade
     // (`GameState.newGame`, `Ruleset`) traffics in `PVector`/`PSet` directly, so the server needs
     // it on its own compile classpath too. Pinned to the same version the engine uses.
-    implementation("org.pcollections:pcollections:4.0.2")
+    implementation("org.pcollections:pcollections:5.0.0")
 
     // JSON (plan.md §7 decision).
-    implementation("com.fasterxml.jackson.core:jackson-databind:2.22.1")
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.23.1")
 
     // HTTP framework, on Jetty; SSE/WebSocket support for the observe channel (plan.md §7).
-    implementation("io.javalin:javalin:7.2.2")
+    implementation("io.javalin:javalin:7.3.0")
 
-    testImplementation(platform("org.junit:junit-bom:5.11.3"))
+    testImplementation(platform("org.junit:junit-bom:6.1.3"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
     // Facade-ban test (architecture.md §3 / §10).
-    testImplementation("com.tngtech.archunit:archunit-junit5:1.4.2")
+    testImplementation("com.tngtech.archunit:archunit-junit5:1.5.1")
 
     // Persistence (docs/implementation/persistence/plan.md). All JDBC use is confined to
     // scboardgame.server.persistence, enforced by ArchitectureTest.
@@ -56,16 +56,12 @@ dependencies {
     // scboardgame.server.persistence (SqlErrors' retry-at-WARN logging) references org.slf4j
     // classes directly, so it is declared explicitly rather than relying on an incidental
     // transitive leak that a future Javalin upgrade could remove.
-    implementation("org.slf4j:slf4j-api:2.0.17")
-    implementation("org.postgresql:postgresql:42.7.7")
+    implementation("org.slf4j:slf4j-api:2.0.20")
+    implementation("org.postgresql:postgresql:42.7.15")
     implementation("com.zaxxer:HikariCP:5.1.0")
-    // 10.20.1 already supports PostgreSQL 17 — Flyway's own release notes list "Support
-    // PostgreSQL 17" under 10.20.0 (2024-10-16)'s "Database compatibility" section, two patch
-    // releases before this pin, so no bump is needed to match server/docker-compose.yml's
-    // postgres:17-alpine (P3, verified against Flyway's release notes, not merely assumed —
-    // see persistence/phases/p3-containerization.md's "As implemented" note, correction 4).
-    implementation("org.flywaydb:flyway-core:10.20.1")
-    runtimeOnly("org.flywaydb:flyway-database-postgresql:10.20.1")
+    // flyway-core and flyway-database-postgresql must stay on the same version.
+    implementation("org.flywaydb:flyway-core:13.15.0")
+    runtimeOnly("org.flywaydb:flyway-database-postgresql:13.15.0")
 
     // Pinned at 1.20.4 (P1 plan) shipped a docker-java that hardcoded API negotiation at v1.32.
     // Docker 29.x's daemon rejects anything below v1.40 ("client version 1.32 is too old"), so on

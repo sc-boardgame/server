@@ -6,7 +6,7 @@ HTTP. For the design behind it, see [`design/`](design/README.md); for the endpo
 
 ## Prerequisites
 
-- **Java 24 JDK**, discoverable by Gradle's toolchain detection (auto-download is off in this
+- **Java 25 JDK**, discoverable by Gradle's toolchain detection (auto-download is off in this
   workspace, so a JDK must already be installed; point Gradle at it via
   `org.gradle.java.installations.paths` in `~/.gradle/gradle.properties` if needed).
 - The **`rulesEngine` sibling repo** present next to `server/` (the build finds it by walking up

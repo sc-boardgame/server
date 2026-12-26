@@ -56,7 +56,7 @@ break CI was FALSE — it was measured against the stale GitHub branch, not the 
 The mirror is up-to-date and the pinned SHA exists on Gitea. Local and CI builds both work. See
 `.engine-ref` for the correction.
 
-Requires a **Java 24 JDK** and the `rulesEngine` sibling checkout (the Gradle composite build
+Requires a **Java 25 JDK** and the `rulesEngine` sibling checkout (the Gradle composite build
 finds it by walking up ancestor directories — no separate engine build step).
 
 ```sh

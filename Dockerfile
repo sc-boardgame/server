@@ -10,7 +10,7 @@
 # next to this file would be silently ignored, since Docker only ever reads a bare `.dockerignore`
 # from the ROOT of the build context (sc-boardgame/, which isn't even a git repo here), never from
 # beside a Dockerfile referenced via `-f`. See that file's own header comment for the full story.
-FROM eclipse-temurin:24-jdk AS build
+FROM eclipse-temurin:25-jdk AS build
 WORKDIR /workspace
 
 # Wrapper + build scripts first, so dependency resolution caches independently of sources.
@@ -49,7 +49,7 @@ COPY rulesEngine/.git rulesEngine/.git
 RUN cd server && ./gradlew --no-daemon installDist -x test
 
 # ---- runtime stage -----------------------------------------------------------
-FROM eclipse-temurin:24-jre AS runtime
+FROM eclipse-temurin:25-jre AS runtime
 
 # curl is required by bin/healthcheck (below) and is NOT assumed to ship in the base image by
 # default — installed explicitly rather than gambling on it, then apt's lists are dropped so the
