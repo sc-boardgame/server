@@ -49,7 +49,8 @@ public record GameConfig(
         Optional<Ruleset> ruleset,
         OptionalLong seed,
         Optional<Map<PlayerId, String>> seatTokens,
-        List<String> corsAllowedOrigins) {
+        List<String> corsAllowedOrigins,
+        boolean replayOnly) {
 
     /** Comma-separated engine {@code PlayerId}s, in seat order — e.g. {@code player1,player2}. */
     public static final String PLAYERS = "SCBG_PLAYERS";
@@ -65,6 +66,9 @@ public record GameConfig(
 
     /** Comma-separated origins allowed to call {@code /api/*} cross-origin. Empty ⇒ no CORS at all. */
     public static final String CORS_ALLOWED_ORIGINS = "SCBG_CORS_ALLOWED_ORIGINS";
+
+    /** {@code true} to serve a stored game to be watched, finished or not, and never to change it. */
+    public static final String REPLAY_ONLY = "SCBG_REPLAY_ONLY";
 
     /** Reads configuration from the real process environment ({@link System#getenv()}). */
     public static GameConfig fromEnvironment() {
@@ -112,7 +116,8 @@ public record GameConfig(
         }
         seatTokens.ifPresent(tokens -> requireRosterMatch(players.orElseThrow(), tokens));
 
-        return new GameConfig(players, ruleset, seed, seatTokens, origins);
+        boolean replayOnly = value(env, REPLAY_ONLY).map(Boolean::parseBoolean).orElse(false);
+        return new GameConfig(players, ruleset, seed, seatTokens, origins, replayOnly);
     }
 
     /**
@@ -129,6 +134,7 @@ public record GameConfig(
                 + ", seatTokens=" + seatTokens.map(t -> leaderNames(List.copyOf(t.keySet())) + " <redacted>")
                         .orElse("<minted>")
                 + ", corsAllowedOrigins=" + corsAllowedOrigins
+                + ", replayOnly=" + replayOnly
                 + "]";
     }
 

@@ -165,13 +165,15 @@ helm install game-9f3c1a2b oci://ghcr.io/sc-boardgame/charts/sc-game-server \
   --version 0.1.0 -n sc-games -f my-game.yaml
 ```
 
-Three things worth knowing before you reach for it:
+Worth knowing before you reach for it:
 
 - **The game comes from the environment.** `SCBG_PLAYERS`, `SCBG_RULESET`, `SCBG_SEED` (set together
   or not at all) provision an arbitrary roster; `SCBG_SEAT_TOKENS` (`player1=<tok>,player2=<tok>`)
   injects seat tokens instead of minting them, which is what lets a player's token survive a
   container restart. `SCBG_CORS_ALLOWED_ORIGINS` turns on CORS for `/api/*` only. With none of them
   set, everything behaves exactly as it always has.
+- **A stored game can be read again.** `SCBG_REPLAY_ONLY=true` with `SCBG_GAME_ID` and the database
+  settings starts a server that only answers `GET /admin/replay` for that game.
 - **Bug reporting is opt-in.** `SC_BUGREPORT_GITHUB_REPO` (`owner/repo` or the full GitHub URL) and
   `SC_BUGREPORT_GITHUB_TOKEN` (a PAT) turn on `POST /api/bug-report`, which files a GitHub issue
   carrying the reporter's text plus the server's own journal and state. With either unset or blank

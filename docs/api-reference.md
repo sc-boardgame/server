@@ -102,6 +102,14 @@ is *flat* (`apiVersion` at top level); the SSE frame nests `apiVersion`/`seq`/`e
 |---|---|---|---|
 | `POST /admin/bootstrap` | Admin | see below | `{"apiVersion":1,"gameId":"<uuid>","players":[...],"seats":[{"player":"<leader>","token":"<seatToken>"},...]}` |
 | `POST /admin/snapshot` | Admin | `{"file":"<path>"}` | `{"apiVersion":1,"watermark":<long>,"file":"<path>"}` |
+| `GET /admin/replay` | Admin | — | `{"apiVersion":1,"format":1,"players":[...],"steps":<n>,"rounds":<n>,"winners":[...],"whole":<bool>}` |
+| `GET /admin/replay/{player}` | Admin | — | `{"apiVersion":1,"format":1,"player":"<player>","start":<PlayerView>,"steps":[{"seq","actor","events":[...],"delta"},...]}` |
+
+`GET /admin/replay/{player}` is the whole game so far as that seat saw it: its view before the first
+command, then per command the redacted events and how the view changed. A `delta` is `null`
+(unchanged), `[0, value]` (replaced), `[1, {field: delta}, [removed fields]?]` (object) or
+`[2, length, {index: delta}]` (array, cut or grown to `length`). `whole` is `false` when a stored
+game's later commands no longer fit today's rules; the recording then ends before the first of them.
 
 `POST /admin/bootstrap` provisions (or replaces) the game and **returns fresh seat tokens**. Three modes:
 - **Fresh:** `{"players":["raynor","kerrigan"],"ruleset":{"broodWar":false,"variants":[]},"seed":4242}`

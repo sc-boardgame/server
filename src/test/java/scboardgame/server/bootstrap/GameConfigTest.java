@@ -279,4 +279,10 @@ class GameConfigTest {
         assertThrows(IllegalStateException.class, () -> GameConfig.fromMap(
                 Map.of(GameConfig.CORS_ALLOWED_ORIGINS, "play.apps.example.com")));
     }
+
+    @Test
+    void aReplayServerIsAskedForByName() {
+        assertFalse(GameConfig.fromMap(Map.of()).replayOnly());
+        assertTrue(GameConfig.fromMap(Map.of("SCBG_REPLAY_ONLY", "true")).replayOnly());
+    }
 }
