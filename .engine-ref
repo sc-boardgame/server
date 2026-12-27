@@ -284,4 +284,4 @@
 # fcba912 -> 50e1eda2f7363cd0e0898e23b4580109ea42c489, three printed scenarios (#73). Three new commands,
 # `PickUpScenarioItem`, `ChooseScenarioEventCards` and `RepairBunker` (114 -> 117); six events (212 -> 218)
 # and five rejections (208 -> 213).
-50e1eda2f7363cd0e0898e23b4580109ea42c489
+47b25017fb9cde3e3ccbc977b9e7d0d272c559ed
