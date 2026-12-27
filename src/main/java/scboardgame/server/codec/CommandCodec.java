@@ -246,6 +246,9 @@ public final class CommandCodec {
         // Optional rules (BW12/BW13): Disposable Special Orders and Survival. 112 -> 114.
         register(registry, Command.ExecuteOrderRemovingToken.class);
         register(registry, Command.TakeOwedResourceTokens.class);
+        register(registry, Command.PickUpScenarioItem.class);
+        register(registry, Command.ChooseScenarioEventCards.class);
+        register(registry, Command.RepairBunker.class);
         return Collections.unmodifiableMap(registry);
     }
 

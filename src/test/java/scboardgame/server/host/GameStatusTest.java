@@ -302,6 +302,7 @@ class GameStatusTest {
                 base.eventDeck(),
                 base.guardTokens(),
                 base.conquestPointTokens(),
-                base.transportImmunity());
+                base.transportImmunity(),
+                base.scenarioItems());
     }
 }

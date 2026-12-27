@@ -279,4 +279,9 @@
 # commands, `ExecuteOrderRemovingToken` and `TakeOwedResourceTokens` (112 -> 114, two `CommandCodec`
 # lines); seven events (205 -> 212) and two rejections (206 -> 208); `Player.lostComponents` and
 # `RegroupingFrame.owedResourceTokens`, encoded by the generic record walk.
-2dbe2fbb687c25312cb16f68c546363d089226ae
+#
+# ── 2026-12-27: on to 07c29be (rulesEngine `main`) ────────────────────────────────────────────
+# fcba912 -> 50e1eda2f7363cd0e0898e23b4580109ea42c489, three printed scenarios (#73). Three new commands,
+# `PickUpScenarioItem`, `ChooseScenarioEventCards` and `RepairBunker` (114 -> 117); six events (212 -> 218)
+# and five rejections (208 -> 213).
+50e1eda2f7363cd0e0898e23b4580109ea42c489

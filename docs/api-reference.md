@@ -231,7 +231,7 @@ The engine ships typed Java values with **no wire format**; the server owns the 
   inside `EventCardResolution.PurchaseBuildingOrModuleChoice.upgrade` — the same type, same `@kind`
   tagging, same codec, at two different nesting depths in the wire tree.
 
-The 114 valid inbound `@type` values are exactly the `Command` variant names from the
+The 117 valid inbound `@type` values are exactly the `Command` variant names from the
 [engine reference §3](../../rulesEngine/docs/api-reference.md#3-commands-client--engine-input):
 `ChooseFaction`, `PlacePlanet`, `PlaceBase`, `DeclineBasePlacement`, `PlaceZAxisRoute`,
 `PlaceStartingForces`, `PlaceOrder`, `RevealOrder`, `ExecuteOrder`, `TakeEventCardOption`,
@@ -413,6 +413,11 @@ number of players, is refused at bootstrap with `400` (at startup, when it comes
 > `Collection` branch, because `PVector extends List` / `PSet extends Set` type-check against it but
 > don't construct correctly through it). Two more `PVector`/`PSet` fields live one level down, inside
 > `EventCardResolution` — see "Two nested sealed unions" above.
+
+**The scenarios (engine BW14):** three commands, `PickUpScenarioItem {player, order, item, unit}`,
+`ChooseScenarioEventCards {player, cards}` and `RepairBunker {player, order, card, payment}` (114 →
+117), six events and five rejections, described in the engine reference §3.21. `PlaceStartingForces.
+transportRoute` may be absent, and `PlanningPhaseBegan` has a `round`.
 
 ### Value encoding rules
 

@@ -37,6 +37,7 @@ import engine.state.PlayerId;
 import engine.state.ResourceCardId;
 import engine.state.RouteEndpoint;
 import engine.state.RouteId;
+import engine.state.ScenarioItem;
 import engine.state.SpecialResearchCapability;
 import engine.state.TransportId;
 import engine.state.UnitId;
@@ -102,6 +103,7 @@ class CommandCodecRoundTripTest {
         assertRoundTrips(new Command.PlaceZAxisRoute(PLAYER,
                 new RouteEndpoint(PLANET, Side.NORTH), new RouteEndpoint(new PlanetId("Umoja"), Side.SOUTH)));
         assertRoundTrips(new Command.PlaceStartingForces(PLAYER, List.of(0, 1, 2), ROUTE));
+        assertRoundTrips(new Command.PlaceStartingForces(PLAYER, List.of(), Optional.empty()));
         // Planning.
         assertRoundTrips(new Command.PlaceOrder(PLAYER, OrderType.BUILD, PLANET, false));
         assertRoundTrips(new Command.PlaceOrder(PLAYER, OrderType.BUILD, PLANET, true));
@@ -764,6 +766,16 @@ class CommandCodecRoundTripTest {
         assertRoundTrips(new Command.ExecuteOrderRemovingToken(PLAYER, new OrderId(PLAYER, OrderType.BUILD, true, 0)));
         assertRoundTrips(new Command.TakeOwedResourceTokens(
                 PLAYER, Map.of(ResourceType.MINERAL, 2, ResourceType.GAS, 1)));
+    }
+
+    @Test
+    void scenarioCommandsRoundTrip() {
+        OrderId order = new OrderId(PLAYER, OrderType.MOBILIZE, false, 0);
+        assertRoundTrips(new Command.PickUpScenarioItem(
+                PLAYER, order, ScenarioItem.URAJ_CRYSTAL, new UnitId(PLAYER, UNIT_DEF, 1)));
+        assertRoundTrips(new Command.ChooseScenarioEventCards(PLAYER, Set.of(new EventCardId(3), new EventCardId(8))));
+        assertRoundTrips(new Command.RepairBunker(PLAYER, order, new CardId(5),
+                new Payment(Map.of(), Map.of(ResourceType.GAS, 1))));
     }
 
     /** {@code PlaceHero}'s {@code Optional<UnitId>} (HERO-BW-050's destroy-to-free-a-figure case). */

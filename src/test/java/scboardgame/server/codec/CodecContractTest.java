@@ -126,8 +126,12 @@ class CodecContractTest {
      * <p>205 -&gt; 212 with rulesEngine #72 (the optional rules): {@code FactionDealt}, {@code
      * UnplacedPlanetsReturned}, {@code SpecialOrderTokenRemoved}, {@code EventDeckRebuilt}, {@code
      * ResourceTokensOwed}, {@code OwedResourceTokensTaken}, {@code EliminatedPlayerPiecesRemoved}.
+     *
+     * <p>212 -&gt; 218 with the scenarios: {@code PlayersSeated}, {@code StartingForcesListed}, {@code
+     * StartingUpgradesGranted}, {@code ScenarioItemPlaced}, {@code EventCardsSetAside}, {@code
+     * BunkerRepaired}.
      */
-    private static final int EVENT_SURFACE_COUNT = 212;
+    private static final int EVENT_SURFACE_COUNT = 218;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -173,8 +177,12 @@ class CodecContractTest {
      *
      * <p>206 -&gt; 208 with rulesEngine #72: {@code AreaHeldByTeammate}, {@code
      * SpecialOrderTokenNotRemovable}.
+     *
+     * <p>208 -&gt; 213 with the scenarios: {@code FactionNotInScenario}, {@code
+     * StartingTransportMismatch}, {@code ScenarioItemOutOfReach}, {@code BridgeClosed}, {@code
+     * BunkerNotRepairable}.
      */
-    private static final int REJECTION_SURFACE_COUNT = 208;
+    private static final int REJECTION_SURFACE_COUNT = 213;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
@@ -203,7 +211,8 @@ class CodecContractTest {
         // 110 -> 111 with `.engine-ref` 5124302 -> 401b8b1: UseDesperateMeasures (rulesEngine #38).
         // 111 -> 112 with `.engine-ref` 401b8b1 -> 6e614ce: UseSubtlePlanning (rulesEngine #39).
         // 112 -> 114 with rulesEngine #72: ExecuteOrderRemovingToken, TakeOwedResourceTokens.
-        assertEquals(114, permitted.size(), "verified Command surface count drifted from 114");
+        // 114 -> 117 with the scenarios: PickUpScenarioItem, ChooseScenarioEventCards, RepairBunker.
+        assertEquals(117, permitted.size(), "verified Command surface count drifted from 117");
     }
 
     @Test
