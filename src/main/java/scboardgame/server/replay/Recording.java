@@ -41,7 +41,7 @@ final class Recording {
     static void write(Engine engine, Journal.Seed seed, List<Journal.Entry> entries, PlayerId seat,
                       OutputStream out) throws IOException {
         GameState state = GameState.newGame(seed.players(), seed.ruleset(), seed.seed());
-        JsonNode view = OutboundJson.encode(engine.viewFor(state, seat));
+        JsonNode view = OutboundJson.encode(engine.viewFor(state, engine.actingAs(state, seat)));
 
         try (JsonGenerator json = OutboundJson.mapper().createGenerator(out)) {
             json.writeStartObject();
@@ -55,7 +55,7 @@ final class Recording {
                     throw new IllegalStateException("the journal no longer replays at seq " + entry.firstSeq());
                 }
                 state = reduced.state();
-                JsonNode next = OutboundJson.encode(engine.viewFor(state, seat));
+                JsonNode next = OutboundJson.encode(engine.viewFor(state, engine.actingAs(state, seat)));
                 json.writeStartObject();
                 json.writeNumberField("seq", entry.firstSeq() + entry.events().size() - 1);
                 json.writeStringField("actor", CommandActor.actorOf(entry.command()).leader());

@@ -8,6 +8,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import scboardgame.server.chat.ChatMessage;
 
 /**
  * A per-connection observe sink (architecture.md §2.1, §5.2): the viewer {@link PlayerId} whose
@@ -33,14 +34,22 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class Subscriber {
 
+    /** What a subscriber is handed, in the order it happened. */
+    public sealed interface Item permits Delivery, Said {
+    }
+
     /** One delivered batch element: the global {@code seq} it was assigned, and its redaction for this subscriber. */
-    public record Delivery(long seq, RedactedEvent event) {
+    public record Delivery(long seq, RedactedEvent event) implements Item {
+    }
+
+    /** Something said in the chat, which has no {@code seq}: it is no part of the game. */
+    public record Said(ChatMessage message) implements Item {
     }
 
     private static final int DEFAULT_CAPACITY = 4096;
 
     private final PlayerId viewer;
-    private final BlockingQueue<Delivery> queue;
+    private final BlockingQueue<Item> queue;
     private volatile long lastDeliveredSeq = -1;
     private final AtomicBoolean overflowed = new AtomicBoolean(false);
 
@@ -79,8 +88,15 @@ public final class Subscriber {
         }
     }
 
+    /** Enqueues a chat message, under the same overflow rule as {@link #deliver}. */
+    void hear(ChatMessage message) {
+        if (!queue.offer(new Said(message))) {
+            overflowed.set(true);
+        }
+    }
+
     /** Removes and returns the next undelivered-to-the-caller item, or {@code null} if none is queued. */
-    public Delivery poll() {
+    public Item poll() {
         return queue.poll();
     }
 
@@ -93,7 +109,7 @@ public final class Subscriber {
      * lets a caller check {@link #overflowed()} right after each {@link #take()} and be sure it
      * never forwards a delivery that arrived after the gap.
      */
-    public Delivery take() throws InterruptedException {
+    public Item take() throws InterruptedException {
         return queue.take();
     }
 
@@ -107,15 +123,15 @@ public final class Subscriber {
      * enough for an intermediary to reap the socket, and long enough that the server never notices a
      * client that has silently gone away.
      */
-    public Delivery poll(long timeout, TimeUnit unit) throws InterruptedException {
+    public Item poll(long timeout, TimeUnit unit) throws InterruptedException {
         return queue.poll(timeout, unit);
     }
 
-    /** Drains every currently-queued delivery, in order, without blocking. */
+    /** Drains every currently-queued game delivery, in order, without blocking; chat messages are dropped. */
     public List<Delivery> drain() {
-        List<Delivery> drained = new ArrayList<>();
+        List<Item> drained = new ArrayList<>();
         queue.drainTo(drained);
-        return drained;
+        return drained.stream().filter(Delivery.class::isInstance).map(Delivery.class::cast).toList();
     }
 
     /**

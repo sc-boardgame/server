@@ -284,4 +284,6 @@
 # fcba912 -> 50e1eda2f7363cd0e0898e23b4580109ea42c489, three printed scenarios (#73). Three new commands,
 # `PickUpScenarioItem`, `ChooseScenarioEventCards` and `RepairBunker` (114 -> 117); six events (212 -> 218)
 # and five rejections (208 -> 213).
-47b25017fb9cde3e3ccbc977b9e7d0d272c559ed
+# ── 2026-12-27: the scenario Trump Card (rulesEngine#2) ────────────────────────────────────────
+# Two more events (218 -> 220) and one rejection (213 -> 214); `Engine.actingAs` is new.
+25c594f89142d7c279c1d7ca6abffbd4482b618a

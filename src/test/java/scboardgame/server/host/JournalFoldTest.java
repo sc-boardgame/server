@@ -311,6 +311,11 @@ class JournalFoldTest {
         }
 
         @Override
+        public PlayerId actingAs(GameState state, PlayerId seat) {
+            return delegate.actingAs(state, seat);
+        }
+
+        @Override
         public ReduceResult reduce(GameState state, Command command) {
             return delegate.reduce(state, command);
         }

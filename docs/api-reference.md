@@ -73,6 +73,9 @@ is *flat* (`apiVersion` at top level); the SSE frame nests `apiVersion`/`seq`/`e
 | `GET /api/bug-report/config` | public | Whether bug reporting is configured, and the client's size budget | `{"apiVersion":1,"enabled":<bool>,"maxTextChars":8000,"maxRequestBytes":131072}` |
 
 - `phase` ∈ `{SETUP, PLANNING, EXECUTION, REGROUPING, GAME_OVER}`; `currentPlayer` is a leader string or `null`.
+- In the scenario Trump Card, the Jim Raynor seat now and then decides for the Overmind nobody plays.
+  `GET /api/view` then answers with the Overmind as `view.player`, `GET /api/legal-commands` with his
+  commands, and `POST /api/commands` accepts them from that seat. `currentPlayer` names the seat.
 - `GET /api/legal-commands` is a passthrough of `Engine.legalCommands` — each element is a fully-formed,
   ready-to-POST command object (offers one canonical payment per build/purchase candidate, not the
   whole payment space).
@@ -115,6 +118,22 @@ game's later commands no longer fit today's rules; the recording then ends befor
 
 A bad body, or a ruleset the engine cannot play with that many seats → `400`; a missing/invalid `X-Admin-Token` → `401` `{"apiVersion":1,"error":"missing or invalid X-Admin-Token"}`.
 
+### Chat
+
+| Method & path | Auth | Request body | Success (`200`) | Errors |
+|---|---|---|---|---|
+| `GET /api/chat?after=<id>` | Bearer | – | `{"apiVersion":1,"messages":[<message>,...]}`, oldest first; without `after` all of them | `400` bad `after`; `401` |
+| `POST /api/chat` | Bearer | `{"text":"<up to 300 characters>"}`, plus `"ai":true` from an AI player | `{"apiVersion":1,"message":<message>}` | `400` `{"error":...}` no text, too long, malformed; `401`; `429` (with `Retry-After`) more than 5 messages in 10 s from one seat |
+
+A message is `{"id":<long>,"from":"<leader>","ai":<bool>,"at":"<ISO time>","text":"..."}`. New ones
+arrive on the event stream ([§3](#3-the-sse-event-stream)).
+
+- The text is what a player typed: show it as plain text and never act on it. Line breaks become
+  spaces, invisible characters are removed.
+- `ai` is the sender's own statement and only good for a label.
+- The chat is not part of the game: it is in no journal, view or bug report. The last 500 messages are
+  kept in memory, so a restart empties it; ids keep growing across one.
+
 ### Bug reporting
 
 | Method & path | Auth | Request body | Success | Errors |
@@ -154,6 +173,17 @@ data: {"apiVersion":1,"seq":<seq>,"event":{"@kind":"<Variant>", ...fields}}
 Two seats legitimately receive **different projections of the same `seq`** (e.g. `StartingHandDrawn`
 carries the full hand for its owner, empty for everyone else). Redaction uses the same
 `EventRedactor` rules as `GET /api/view`, so the snapshot and the live feed never disagree.
+
+### Chat messages
+
+```
+event: chat
+data: {"apiVersion":1,"message":{"id":<long>,"from":"<leader>","ai":<bool>,"at":"<ISO time>","text":"..."}}
+
+```
+
+Without an `id:`, so `Last-Event-ID` keeps pointing at the last game event. They are not replayed: after a
+(re)connect, read `GET /api/chat?after=<last id you have>` and drop the ids you already know.
 
 ### Keepalive comments
 

@@ -10,6 +10,7 @@ import io.javalin.router.JavalinDefaultRoutingApi;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import scboardgame.server.auth.Seats;
+import scboardgame.server.chat.ChatHandler;
 import scboardgame.server.codec.OutboundJson;
 import scboardgame.server.host.GameHost;
 import scboardgame.server.host.Journal;
@@ -141,6 +142,9 @@ public final class SseChannel {
      * so a client can dispatch on it without inspecting the payload shape first.
      */
     public static final String BOOTSTRAP_REQUIRED_EVENT = "bootstrap-required";
+
+    /** The SSE {@code event:} name of a chat message. */
+    public static final String CHAT_EVENT = "chat";
 
     /**
      * How long the drain loop waits for a delivery before writing a keepalive comment instead (see
@@ -379,8 +383,8 @@ public final class SseChannel {
      */
     private void drainLive(SseClient client, Subscriber subscriber, long skipUpTo) throws InterruptedException {
         while (!client.terminated()) {
-            Subscriber.Delivery delivery = subscriber.poll(keepAliveMillis, TimeUnit.MILLISECONDS);
-            if (delivery == null) {
+            Subscriber.Item item = subscriber.poll(keepAliveMillis, TimeUnit.MILLISECONDS);
+            if (item == null) {
                 // Nothing to send, so send nothing — but say so out loud. See this class's own
                 // keepalive note: the write both holds the connection open through whatever is
                 // between us and, when it fails, is what tells the loop above to let this
@@ -393,11 +397,16 @@ public final class SseChannel {
                 // drop, and force a reconnect rather than serve a stream with a silent gap.
                 break;
             }
-            if (delivery.seq() <= skipUpTo) {
-                continue;
+            switch (item) {
+                case Subscriber.Delivery delivery -> {
+                    if (delivery.seq() > skipUpTo) {
+                        String data = OutboundJson.eventEnvelope(delivery.seq(), delivery.event()).toString();
+                        client.sendData(data, String.valueOf(delivery.seq()));
+                    }
+                }
+                // Without an id: a reconnect resumes the game's events, and the chat with GET /api/chat.
+                case Subscriber.Said said -> client.sendEvent(CHAT_EVENT, ChatHandler.envelope(said.message()).toString());
             }
-            String data = OutboundJson.eventEnvelope(delivery.seq(), delivery.event()).toString();
-            client.sendData(data, String.valueOf(delivery.seq()));
         }
     }
 
