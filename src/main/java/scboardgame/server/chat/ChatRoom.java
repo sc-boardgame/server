@@ -65,7 +65,7 @@ public final class ChatRoom {
             throw new ChatRefusedException("the message is empty", false);
         }
         Instant now = clock.instant();
-        Deque<Instant> sent = recent.computeIfAbsent(from, seat -> new ArrayDeque<>());
+        Deque<Instant> sent = recent.computeIfAbsent(from, _ -> new ArrayDeque<>());
         while (!sent.isEmpty() && !sent.peekFirst().isAfter(now.minus(WINDOW))) {
             sent.removeFirst();
         }
