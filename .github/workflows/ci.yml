@@ -64,7 +64,7 @@ jobs:
     if: ${{ github.server_url == 'https://github.com' }}
     steps:
       - name: Checkout server
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: server
           fetch-depth: 0 # generateBuildInfo shells out to `git describe`
@@ -84,7 +84,7 @@ jobs:
           echo "engine ref: \`$REF\`" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Checkout rulesEngine (sibling dependency)
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.RULES_ENGINE_REPO || 'sc-boardgame/rulesEngine' }}
           ref: ${{ steps.engine.outputs.REF }}
@@ -93,7 +93,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up the JDK
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           # Both build.gradle.kts files pin the toolchain to 25, and the engine's
@@ -134,7 +134,7 @@ jobs:
 
       - name: Upload the test report
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-report
           path: server/build/reports/tests/test

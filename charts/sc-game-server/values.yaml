@@ -189,9 +189,11 @@ resources:
   requests:
     cpu: 20m
     memory: 256Mi
+    ephemeral-storage: 64Mi
   limits:
     cpu: "1"
     memory: 1Gi
+    ephemeral-storage: 512Mi
 
 # ── Probes ───────────────────────────────────────────────────────────────────────────────────
 # GET /api/health is trivial and unauthenticated. The startup probe is the important one:
