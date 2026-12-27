@@ -270,4 +270,7 @@
 #
 # ── 2026-12-26: on to 88ebcca (rulesEngine `main`) ────────────────────────────────────────────
 # 10025ed -> 9d2240d2fdd229463cf0c90abe243acdf835a63d. No wire change; the engine now builds with Java 25.
-9d2240d2fdd229463cf0c90abe243acdf835a63d
+#
+# ── 2026-12-27: on to 5a6d923 (rulesEngine `main`) ────────────────────────────────────────────
+# 88ebcca -> 815723f8a0b8e839709104e14f802977d78479e8. `legalCommands` offers Storage Facilities. No wire change.
+815723f8a0b8e839709104e14f802977d78479e8
