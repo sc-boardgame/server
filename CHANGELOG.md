@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.4.0](https://github.com/sc-boardgame/server/compare/v0.3.22...v0.4.0) (2026-12-27)
+
+
+### Features
+
+* play with the optional rules and game modes ([#56](https://github.com/sc-boardgame/server/issues/56)) ([cda4a15](https://github.com/sc-boardgame/server/commit/cda4a15206baf753d3420b95df64ae875db6be07))
+* run the engine's printed scenarios ([#57](https://github.com/sc-boardgame/server/issues/57)) ([405a233](https://github.com/sc-boardgame/server/commit/405a2334594c364db12e7633c925b516dfe892ed))
+
+
+### Bug Fixes
+
+* clear the SonarQube security findings ([#3](https://github.com/sc-boardgame/server/issues/3)) ([fc5c802](https://github.com/sc-boardgame/server/commit/fc5c8022d7de3fc1a21347f101e818034cfee83a))
+* Event cards no longer stall Eye of the Storm ([#58](https://github.com/sc-boardgame/server/issues/58)) ([58392af](https://github.com/sc-boardgame/server/commit/58392af7adc2eb4babc1a31a0d3a1d289bcbb284))
+
 ## [0.3.22](https://github.com/sc-boardgame/server/compare/v0.3.21...v0.3.22) (2026-12-27)
 
 
