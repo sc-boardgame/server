@@ -130,8 +130,10 @@ class CodecContractTest {
      * <p>212 -&gt; 218 with the scenarios: {@code PlayersSeated}, {@code StartingForcesListed}, {@code
      * StartingUpgradesGranted}, {@code ScenarioItemPlaced}, {@code EventCardsSetAside}, {@code
      * BunkerRepaired}.
+     *
+     * <p>218 -&gt; 220 with Trump Card: {@code OvermindOrdersPlaced}, {@code OvermindTurnEnded}.
      */
-    private static final int EVENT_SURFACE_COUNT = 218;
+    private static final int EVENT_SURFACE_COUNT = 220;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -181,8 +183,10 @@ class CodecContractTest {
      * <p>208 -&gt; 213 with the scenarios: {@code FactionNotInScenario}, {@code
      * StartingTransportMismatch}, {@code ScenarioItemOutOfReach}, {@code BridgeClosed}, {@code
      * BunkerNotRepairable}.
+     *
+     * <p>213 -&gt; 214 with Trump Card: {@code ForbiddenInScenario}.
      */
-    private static final int REJECTION_SURFACE_COUNT = 213;
+    private static final int REJECTION_SURFACE_COUNT = 214;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {

@@ -348,6 +348,9 @@ The server adds the thinnest possible layer:
 - **Authorization on observe.** A seat token also selects the redaction viewpoint for the event
   stream and `viewFor`: you observe the game *as your player*, seeing your own hidden info and
   nobody else's.
+- **One seat, two players.** In the scenario Trump Card the Jim Raynor player also decides for the
+  Overmind nobody plays. While `Engine.actingAs` says so, his seat gets the Overmind's view and legal
+  commands, and commands with the Overmind's `player` are accepted from it. The event stream stays his own.
 
 ### 6.1 The spectator problem (open question)
 

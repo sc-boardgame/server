@@ -73,6 +73,9 @@ is *flat* (`apiVersion` at top level); the SSE frame nests `apiVersion`/`seq`/`e
 | `GET /api/bug-report/config` | public | Whether bug reporting is configured, and the client's size budget | `{"apiVersion":1,"enabled":<bool>,"maxTextChars":8000,"maxRequestBytes":131072}` |
 
 - `phase` ∈ `{SETUP, PLANNING, EXECUTION, REGROUPING, GAME_OVER}`; `currentPlayer` is a leader string or `null`.
+- In the scenario Trump Card, the Jim Raynor seat now and then decides for the Overmind nobody plays.
+  `GET /api/view` then answers with the Overmind as `view.player`, `GET /api/legal-commands` with his
+  commands, and `POST /api/commands` accepts them from that seat. `currentPlayer` names the seat.
 - `GET /api/legal-commands` is a passthrough of `Engine.legalCommands` — each element is a fully-formed,
   ready-to-POST command object (offers one canonical payment per build/purchase candidate, not the
   whole payment space).
