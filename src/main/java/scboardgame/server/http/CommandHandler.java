@@ -22,7 +22,8 @@ import scboardgame.server.host.GameHostRegistry;
  *   <li>decode the request body via {@link CommandCodec#decode(String)} (400 on any {@code
  *       DecodeError} — malformed JSON, unknown type, missing/extra field, unparseable id);
  *   <li>assert the decoded command's own {@code player} component ({@link CommandActor#actorOf})
- *       equals the seat (403 otherwise — impersonation guard, architecture.md §6; this is
+ *       equals the seat, or the player the seat decides for right now ({@link GameHost#actingAs};
+ *       403 otherwise — impersonation guard, architecture.md §6; this is
  *       orthogonal to engine legality);
  *   <li>{@link GameHost#submit(PlayerId, Command)}: {@code Accepted} → 200 + the caller's own
  *       redacted events, each tagged with its {@code seq}; {@code Refused} → 422 + {@link
@@ -80,7 +81,7 @@ public final class CommandHandler {
         PlayerId seat = BearerAuth.requireSeat(ctx, session.seats());
         Command command = CommandCodec.decode(ctx.body());
         PlayerId actor = CommandActor.actorOf(command);
-        if (!actor.equals(seat)) {
+        if (!actor.equals(seat) && !actor.equals(session.host().actingAs(seat))) {
             throw new ForbiddenException(
                     "seat token authorizes \"" + seat.leader() + "\" to act, not \"" + actor.leader() + "\"");
         }
