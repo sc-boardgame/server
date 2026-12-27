@@ -359,19 +359,34 @@ public final class GameHost implements AutoCloseable {
 
     // -- reads: lock-free, never on the writer thread --
 
-    /** A redacted bootstrap/reconnect snapshot for {@code player} (architecture.md §6). */
-    public PlayerView viewFor(PlayerId player) {
-        return engine.viewFor(current.get().state(), player);
+    /** Whose decisions {@code seat} makes right now, its own but for {@code Engine.actingAs}'s one exception. */
+    public PlayerId actingAs(PlayerId seat) {
+        return engine.actingAs(current.get().state(), seat);
     }
 
-    /** What {@code player} may legally do right now; a straight passthrough of {@code Engine.legalCommands}. */
-    public List<Command> legalCommands(PlayerId player) {
-        return engine.legalCommands(current.get().state(), player);
+    /** A redacted bootstrap/reconnect snapshot for {@code seat} (architecture.md §6). */
+    public PlayerView viewFor(PlayerId seat) {
+        return viewOf(current.get().state(), seat);
+    }
+
+    private PlayerView viewOf(GameState state, PlayerId seat) {
+        return engine.viewFor(state, engine.actingAs(state, seat));
+    }
+
+    /** What {@code seat} may legally do right now, straight from {@code Engine.legalCommands}. */
+    public List<Command> legalCommands(PlayerId seat) {
+        GameState state = current.get().state();
+        return engine.legalCommands(state, engine.actingAs(state, seat));
     }
 
     /** Round/phase/current-player, derived purely from {@code flow.stack()} (architecture.md §8). */
     public GameStatus status() {
-        return GameStatus.of(current.get().state());
+        GameState state = current.get().state();
+        GameStatus status = GameStatus.of(state);
+        // Everybody waits for the seat that decides, not for the player it decides for.
+        return new GameStatus(status.round(), status.phase(), status.currentPlayer().map(player ->
+                state.flow().turnOrder().stream()
+                        .filter(seat -> engine.actingAs(state, seat).equals(player)).findFirst().orElse(player)));
     }
 
     /**
@@ -403,7 +418,7 @@ public final class GameHost implements AutoCloseable {
      */
     public ViewSnapshot viewWithWatermark(PlayerId player) {
         Committed committed = current.get();
-        return new ViewSnapshot(engine.viewFor(committed.state(), player), committed.lastSeq());
+        return new ViewSnapshot(viewOf(committed.state(), player), committed.lastSeq());
     }
 
     public Journal journal() {
