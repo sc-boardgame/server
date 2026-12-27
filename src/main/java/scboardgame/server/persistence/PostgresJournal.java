@@ -590,7 +590,7 @@ public final class PostgresJournal implements Journal {
 
     // -- load-side reads --
 
-    private static Seed readSeed(Database db, UUID gameId) throws SQLException {
+    static Seed readSeed(Database db, UUID gameId) throws SQLException {
         return db.inTransaction(connection -> {
             try (PreparedStatement statement = connection.prepareStatement(SELECT_SEED)) {
                 statement.setObject(1, gameId);

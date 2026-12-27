@@ -168,7 +168,8 @@ class EnvProvisioningTest {
                 Optional.of(new engine.state.Ruleset(false, org.pcollections.HashTreePSet.empty())),
                 OptionalLong.of(7L),
                 Optional.empty(),
-                List.of());
+                List.of(),
+                false);
 
         assertTrue(direct.hasGameOverrides());
         assertFalse(direct.corsEnabled());

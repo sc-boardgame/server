@@ -73,20 +73,20 @@ public final class AdminHandlers {
     public static final String SNAPSHOT_PATH = "/admin/snapshot";
 
     /** The admin token header (architecture.md §6's seat-token header is reserved for {@code Authorization}). */
-    public static final String ADMIN_TOKEN_HEADER = "X-Admin-Token";
+    public static final String ADMIN_TOKEN_HEADER = AdminAuth.HEADER;
 
     private final GameHostRegistry registry;
     private final Catalog catalog;
-    private final String adminToken;
+    private final AdminAuth auth;
 
-    public AdminHandlers(GameHostRegistry registry, Catalog catalog, String adminToken) {
+    public AdminHandlers(GameHostRegistry registry, Catalog catalog, AdminAuth auth) {
         this.registry = registry;
         this.catalog = catalog;
-        this.adminToken = adminToken;
+        this.auth = auth;
     }
 
     /**
-     * Registers both admin endpoints, plus this class's own {@link AdminUnauthorizedException} →
+     * Registers both admin endpoints, plus the {@link AdminAuth} refusal →
      * 401 mapping, on {@code routes} (see {@code http.CommandHandler#register} for why this
      * per-app-config registration shape). A dedicated exception type rather than reusing {@code
      * http.UnauthorizedException}: that one is package-private to {@code http} (S3's seat-token
@@ -97,7 +97,7 @@ public final class AdminHandlers {
     public void register(JavalinDefaultRoutingApi routes) {
         routes.post(BOOTSTRAP_PATH, this::bootstrap);
         routes.post(SNAPSHOT_PATH, this::snapshot);
-        routes.exception(AdminUnauthorizedException.class, (e, ctx) -> {
+        routes.exception(AdminAuth.AdminUnauthorizedException.class, (e, ctx) -> {
             ObjectNode body = OutboundJson.mapper().createObjectNode();
             body.put("apiVersion", OutboundJson.API_VERSION);
             body.put("error", e.getMessage());
@@ -105,17 +105,8 @@ public final class AdminHandlers {
         });
     }
 
-    /** Missing/invalid {@value #ADMIN_TOKEN_HEADER} — mapped to HTTP 401 by {@link #register}. */
-    private static final class AdminUnauthorizedException extends RuntimeException {
-        private static final long serialVersionUID = 1L;
-
-        AdminUnauthorizedException(String message) {
-            super(message);
-        }
-    }
-
     private void bootstrap(Context ctx) {
-        requireAdmin(ctx);
+        auth.require(ctx);
         JsonNode body = parseBody(ctx.body());
 
         GameHostRegistry.Session session = body.has("resumeJournalFile")
@@ -127,7 +118,7 @@ public final class AdminHandlers {
     }
 
     private void snapshot(Context ctx) {
-        requireAdmin(ctx);
+        auth.require(ctx);
         JsonNode body = parseBody(ctx.body());
         JsonNode fileNode = body.get("file");
         if (fileNode == null || !fileNode.isTextual() || fileNode.textValue().isBlank()) {
@@ -252,30 +243,5 @@ public final class AdminHandlers {
         } catch (JsonProcessingException e) {
             throw new DecodeError("not well-formed JSON", e);
         }
-    }
-
-    /**
-     * The admin gate: a distinct {@value #ADMIN_TOKEN_HEADER} header, never the seat-token {@code
-     * Authorization} header (architecture.md §6 reserves that for player identity). Deliberately a
-     * small, single static-token check — the phase brief's "keep it behind a small check you can
-     * later harden" — rather than anything resembling real credential management.
-     */
-    private void requireAdmin(Context ctx) {
-        String provided = ctx.header(ADMIN_TOKEN_HEADER);
-        if (adminToken == null || provided == null || !constantTimeEquals(provided, adminToken)) {
-            throw new AdminUnauthorizedException("missing or invalid " + ADMIN_TOKEN_HEADER);
-        }
-    }
-
-    /** A length-leak-resistant comparison — the same defensive posture a real admin token deserves even in a first cut. */
-    private static boolean constantTimeEquals(String a, String b) {
-        if (a.length() != b.length()) {
-            return false;
-        }
-        int diff = 0;
-        for (int i = 0; i < a.length(); i++) {
-            diff |= a.charAt(i) ^ b.charAt(i);
-        }
-        return diff == 0;
     }
 }

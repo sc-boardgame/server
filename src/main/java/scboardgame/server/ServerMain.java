@@ -18,6 +18,7 @@ import org.pcollections.TreePVector;
 import scboardgame.server.auth.InMemorySeats;
 import scboardgame.server.auth.InjectedSeats;
 import scboardgame.server.auth.Seats;
+import scboardgame.server.bootstrap.AdminAuth;
 import scboardgame.server.bootstrap.AdminHandlers;
 import scboardgame.server.bootstrap.Bootstrap;
 import scboardgame.server.bootstrap.GameConfig;
@@ -31,12 +32,14 @@ import scboardgame.server.http.CommandHandler;
 import scboardgame.server.http.HttpErrorHandling;
 import scboardgame.server.http.ReadHandlers;
 import scboardgame.server.http.ViewHandler;
+import scboardgame.server.persistence.ArchivedGame;
 import scboardgame.server.persistence.BuildInfo;
 import scboardgame.server.persistence.CompletionRecorder;
 import scboardgame.server.persistence.Database;
 import scboardgame.server.persistence.GameRegistry;
 import scboardgame.server.persistence.PersistenceConfig;
 import scboardgame.server.persistence.PostgresJournal;
+import scboardgame.server.replay.ReplayHandlers;
 import scboardgame.server.stream.SseChannel;
 
 /**
@@ -295,7 +298,7 @@ public final class ServerMain {
                 new Journal.Seed(TreePVector.from(provisioned.seats()), provisioned.ruleset(), provisioned.seed()));
         GameHost host = new GameHost(catalog, provisioned.state(), journal);
         return wire(port, sseSubscriberCapacity, catalog, host,
-                provisioned.seats(), provisioned.ruleset(), UUID.randomUUID().toString(), null, game, bugReport);
+                provisioned.seats(), provisioned.ruleset(), UUID.randomUUID().toString(), null, game, bugReport, true);
     }
 
     /**
@@ -344,6 +347,9 @@ public final class ServerMain {
         try {
             GameRegistry registry = new GameRegistry(db);
             Engine engine = new EngineImpl(catalog);
+            if (game.replayOnly()) {
+                return startReplay(port, sseSubscriberCapacity, catalog, db, engine, config, game);
+            }
 
             UUID gameId;
             Bootstrap.Provisioned fresh = null;
@@ -396,7 +402,7 @@ public final class ServerMain {
 
             List<PlayerId> seats = List.copyOf(lease.seed().players());
             return wire(port, sseSubscriberCapacity, catalog, host,
-                    seats, lease.seed().ruleset(), gameId.toString(), db, game, bugReport);
+                    seats, lease.seed().ruleset(), gameId.toString(), db, game, bugReport, true);
         } catch (RuntimeException e) {
             // Never leave a pool open behind a startup that failed; and never start a server that
             // cannot persist — the caller sees a diagnosable failure instead.
@@ -407,15 +413,32 @@ public final class ServerMain {
     }
 
     /**
+     * Serves a stored game to be watched ({@link GameConfig#REPLAY_ONLY}): no lease, and a journal in
+     * memory, so nothing that happens here reaches the stored game.
+     */
+    private static Running startReplay(int port, int sseSubscriberCapacity, Catalog catalog, Database db,
+                                       Engine engine, PersistenceConfig config, GameConfig game) {
+        UUID gameId = config.gameId().orElseThrow(() ->
+                new IllegalStateException(GameConfig.REPLAY_ONLY + " needs SCBG_GAME_ID"));
+        ArchivedGame archived = ArchivedGame.load(db, gameId, engine);
+        Journal journal = new InMemoryJournal(archived.seed());
+        archived.entries().forEach(entry -> journal.append(entry.firstSeq(), entry.command(), entry.events()));
+        GameHost host = new GameHost(catalog, engine, archived.last(), journal);
+        return wire(port, sseSubscriberCapacity, catalog, host, List.copyOf(archived.seed().players()),
+                archived.seed().ruleset(), gameId.toString(), db, game, BugReportConfig.disabled(), archived.whole());
+    }
+
+    /**
      * The wiring every mode shares once it has a {@link GameHost} — identical in every mode, so the
      * persistence branch above cannot accidentally diverge from the in-memory one on anything but
      * where the {@code GameHost} came from.
      *
-     * @param db the pool to close on shutdown, or {@code null} in {@code MEMORY}/{@code FILE} mode
+     * @param db    the pool to close on shutdown, or {@code null} in {@code MEMORY}/{@code FILE} mode
+     * @param whole false if {@code host} holds only the beginning of a stored game
      */
     private static Running wire(int port, int sseSubscriberCapacity, Catalog catalog, GameHost host,
                                 List<PlayerId> players, Ruleset ruleset, String gameId, Database db,
-                                GameConfig game, BugReportConfig bugReport) {
+                                GameConfig game, BugReportConfig bugReport, boolean whole) {
         boolean injected = game.seatTokens().isPresent();
         Seats seats = injected
                 ? InjectedSeats.of(game.seatTokens().orElseThrow())
@@ -433,7 +456,9 @@ public final class ServerMain {
             new ReadHandlers(registry).register(config.routes);
             new ViewHandler(host, seats).register(config.routes);
             new SseChannel(host, seats, sseSubscriberCapacity).register(config.routes);
-            new AdminHandlers(registry, catalog, adminToken).register(config.routes);
+            AdminAuth auth = new AdminAuth(adminToken);
+            new AdminHandlers(registry, catalog, auth).register(config.routes);
+            new ReplayHandlers(registry, catalog, auth, whole).register(config.routes);
             // Registry-resolved like the command/read handlers, so a report always describes the
             // game that is live right now rather than whichever one started the process.
             BugReportHandler.from(registry, bugReport).register(config.routes);
