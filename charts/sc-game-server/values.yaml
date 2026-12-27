@@ -39,7 +39,7 @@ game:
     variants: []
 
 image:
-  registry: registry.example.com
+  registry: ghcr.io
   repository: sc-boardgame/server
   # Empty = fall back to .Chart.AppVersion, which CI stamps with the image built alongside the
   # chart. `digest` wins over `tag` when both are set.

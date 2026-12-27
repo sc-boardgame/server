@@ -41,6 +41,7 @@ name: build-and-publish
 # `--mtu=1400` on the runner's `dind` sidecar, which is a cluster change, not this repo's.
 #
 # ── Required Gitea configuration ─────────────────────────────────────────────────────────────
+# Runner environment (runner.envs in its config): HARBOR_HOST, the registry host
 # Secrets (Settings -> Actions -> Secrets):
 #   HARBOR_USERNAME      robot account name (robot$sc-boardgame+sc-boardgame-ci)
 #   HARBOR_PASSWORD      robot account secret
@@ -71,9 +72,6 @@ on:
     tags: ["*"]
 
 env:
-  # TODO: take the registry host from the runner instead of committing it.
-  REGISTRY: registry.example.com
-  IMAGE_REPO: registry.example.com/sc-boardgame
   IMAGE_NAME: server
   CHART_NAME: sc-game-server
   HELM_VERSION: v3.16.3
@@ -311,6 +309,11 @@ jobs:
     runs-on: ubuntu-latest
     needs: verify
     steps:
+      - name: Set the registry from the runner's HARBOR_HOST
+        run: |
+          echo "REGISTRY=${HARBOR_HOST:?HARBOR_HOST is not set on the runner}" >> "$GITHUB_ENV"
+          echo "IMAGE_REPO=${HARBOR_HOST}/sc-boardgame" >> "$GITHUB_ENV"
+
       - name: Checkout server
         uses: actions/checkout@v4
         with:
@@ -549,6 +552,11 @@ jobs:
     needs: [build-image, chart-lint]
     if: github.ref_type == 'tag'
     steps:
+      - name: Set the registry from the runner's HARBOR_HOST
+        run: |
+          echo "REGISTRY=${HARBOR_HOST:?HARBOR_HOST is not set on the runner}" >> "$GITHUB_ENV"
+          echo "IMAGE_REPO=${HARBOR_HOST}/sc-boardgame" >> "$GITHUB_ENV"
+
       - name: Checkout server
         uses: actions/checkout@v4
 
@@ -607,6 +615,10 @@ jobs:
           # --app-version is load-bearing, not metadata: the chart's image helper falls back to
           # .Chart.AppVersion when image.tag is unset, so a released chart already knows which
           # image it belongs to and the manager never has to pass an image tag.
+          # The committed default is ghcr.io; the chart published here pulls from this registry.
+          sed -i "s|^  registry: .*|  registry: ${REGISTRY}|" charts/${CHART_NAME}/values.yaml
+          grep -qxF "  registry: ${REGISTRY}" charts/${CHART_NAME}/values.yaml
+
           helm package charts/${CHART_NAME} \
             --version "${{ steps.ver.outputs.CHART_VERSION }}" \
             --app-version "${{ steps.ver.outputs.APP_VERSION }}" \
