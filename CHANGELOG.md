@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.0](https://github.com/sc-boardgame/server/compare/v0.4.0...v0.5.0) (2026-12-27)
+
+
+### Features
+
+* in-game chat for players and AIs ([#7](https://github.com/sc-boardgame/server/issues/7)) ([4610205](https://github.com/sc-boardgame/server/commit/46102057d19a51849498e93235b92bb93d945ed3))
+* let Jim Raynor's seat act for the Overmind in Trump Card ([#5](https://github.com/sc-boardgame/server/issues/5)) ([061fc22](https://github.com/sc-boardgame/server/commit/061fc2228f3cbe42de3046f4091505755bcf7fdc))
+* record a finished game so that it can be watched again ([#8](https://github.com/sc-boardgame/server/issues/8)) ([9f61d7c](https://github.com/sc-boardgame/server/commit/9f61d7c89b475045709ba26330983a00c882c6b4))
+
 ## [0.4.0](https://github.com/sc-boardgame/server/compare/v0.3.22...v0.4.0) (2026-12-27)
 
 
