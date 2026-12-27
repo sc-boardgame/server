@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.22](https://github.com/sc-boardgame/server/compare/v0.3.21...v0.3.22) (2026-12-27)
+
+
+### Bug Fixes
+
+* **deps:** update the engine pin so AIs can choose Storage Facilities ([#54](https://github.com/sc-boardgame/server/issues/54)) ([ee6f694](https://github.com/sc-boardgame/server/commit/ee6f69474b5d965153f3a35b253b4cd688117004))
+
 ## [0.3.21](https://github.com/sc-boardgame/server/compare/v0.3.20...v0.3.21) (2026-12-26)
 
 
