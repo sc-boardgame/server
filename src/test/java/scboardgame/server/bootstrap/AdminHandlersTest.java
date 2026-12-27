@@ -136,6 +136,15 @@ class AdminHandlersTest {
     }
 
     @Test
+    void aRulesetTheEngineCannotPlayIsBadRequestNotA500() throws Exception {
+        HttpResponse<String> response = postAdmin("/admin/bootstrap", running.adminToken(),
+                "{\"players\":[\"player1\",\"player2\"],\"seed\":1,"
+                        + "\"ruleset\":{\"broodWar\":true,\"variants\":[\"SURVIVAL\",\"LARGER_GALAXY\"]}}");
+        assertEquals(400, response.statusCode(), response.body());
+        assertTrue(response.body().contains("SURVIVAL cannot be combined with LARGER_GALAXY"), response.body());
+    }
+
+    @Test
     void bootstrapCanResumeAPreviouslyPersistedJournalFileInsteadOfStartingAFreshGame(@TempDir Path dir) throws Exception {
         Path journalFile = dir.resolve("resume.jsonl");
         String journalFileJson = journalFile.toString().replace("\\", "\\\\");

@@ -100,6 +100,10 @@ public record GameConfig(
                             + "the right players into a game the manager cannot reproduce.");
         }
 
+        ruleset.flatMap(rules -> rules.violation(players.orElseThrow().size())).ifPresent(violation -> {
+            throw new IllegalStateException(RULESET + ": " + violation.reason() + " (" + violation.rule() + ")");
+        });
+
         if (seatTokens.isPresent() && players.isEmpty()) {
             throw new IllegalStateException(
                     SEAT_TOKENS + " was set without " + PLAYERS + ". Injected tokens are bound to a "

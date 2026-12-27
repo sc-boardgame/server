@@ -243,6 +243,9 @@ public final class CommandCodec {
         // command. Fortified Position (#40) and Inspiring Leadership (#42) ride `PlayEventCard` as
         // new `EventCardResolution` branches; Heroic Strategy (#41) needs no command at all.
         register(registry, Command.UseSubtlePlanning.class);
+        // Optional rules (BW12/BW13): Disposable Special Orders and Survival. 112 -> 114.
+        register(registry, Command.ExecuteOrderRemovingToken.class);
+        register(registry, Command.TakeOwedResourceTokens.class);
         return Collections.unmodifiableMap(registry);
     }
 

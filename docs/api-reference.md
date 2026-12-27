@@ -105,7 +105,7 @@ is *flat* (`apiVersion` at top level); the SSE frame nests `apiVersion`/`seq`/`e
 - **Fresh + durable:** add `"journalFile":"<path>"`.
 - **Resume:** `{"resumeJournalFile":"<path>"[,"resumeSnapshotFile":"<path>"]}` (players/ruleset/seed come from the journal header).
 
-A bad body → `400`; a missing/invalid `X-Admin-Token` → `401` `{"apiVersion":1,"error":"missing or invalid X-Admin-Token"}`.
+A bad body, or a ruleset the engine cannot play with that many seats → `400`; a missing/invalid `X-Admin-Token` → `401` `{"apiVersion":1,"error":"missing or invalid X-Admin-Token"}`.
 
 ### Bug reporting
 
@@ -231,7 +231,7 @@ The engine ships typed Java values with **no wire format**; the server owns the 
   inside `EventCardResolution.PurchaseBuildingOrModuleChoice.upgrade` — the same type, same `@kind`
   tagging, same codec, at two different nesting depths in the wire tree.
 
-The 112 valid inbound `@type` values are exactly the `Command` variant names from the
+The 114 valid inbound `@type` values are exactly the `Command` variant names from the
 [engine reference §3](../../rulesEngine/docs/api-reference.md#3-commands-client--engine-input):
 `ChooseFaction`, `PlacePlanet`, `PlaceBase`, `DeclineBasePlacement`, `PlaceZAxisRoute`,
 `PlaceStartingForces`, `PlaceOrder`, `RevealOrder`, `ExecuteOrder`, `TakeEventCardOption`,
@@ -398,6 +398,12 @@ Command, Rejection and catalog schema are unchanged.
 (empty for the engine's default order). New rejection `UnitAlreadyInArea {unit, planet,
 areaIndex, rule}` for a move into the area a unit already stands in (205 → 206). Event surface and
 catalog schema are unchanged.
+
+**Optional rules (rulesEngine #72):** new commands `ExecuteOrderRemovingToken {player, order}` and
+`TakeOwedResourceTokens {player, tokens}`, seven new events and two new rejections, all described in
+the engine's own `docs/api-reference.md` §3.20/§5.11. `Player` gains `lostComponents` and the
+Regrouping frame `owedResourceTokens`. A ruleset whose options don't go together, or don't fit the
+number of players, is refused at bootstrap with `400` (at startup, when it comes from `SCBG_RULESET`).
 >
 > **Engine M11 introduced the first inbound `org.pcollections`-typed fields**: `PlayEventCard.cards`
 > (`PVector<EventCardId>`, replacing the old single `EventCardId card`) and `UseSpecializedStrategy.

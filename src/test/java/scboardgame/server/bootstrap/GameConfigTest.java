@@ -107,6 +107,16 @@ class GameConfigTest {
     }
 
     @Test
+    void aRulesetTheEngineCannotPlayIsRefused() {
+        IllegalStateException thrown = assertThrows(IllegalStateException.class,
+                () -> GameConfig.fromMap(Map.of(
+                        GameConfig.PLAYERS, "player1,player2,player3",
+                        GameConfig.RULESET, "{\"broodWar\":true,\"variants\":[\"TEAM_PLAY\"]}",
+                        GameConfig.SEED, "7")));
+        assertTrue(thrown.getMessage().contains("TEAM_PLAY needs four or six players"), thrown.getMessage());
+    }
+
+    @Test
     void aPartialGameConfigurationIsRefused() {
         // The dangerous one: a roster with no seed would provision the manager's players into a
         // game with a random seed — right seats, wrong game, and nothing anywhere would say so.

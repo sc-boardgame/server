@@ -153,6 +153,9 @@ public final class AdminHandlers {
     private GameHostRegistry.Session provisionFresh(JsonNode body) {
         List<PlayerId> players = decodePlayers(body);
         Ruleset ruleset = RulesetCodec.decode(body.get("ruleset"));
+        ruleset.violation(players.size()).ifPresent(violation -> {
+            throw new DecodeError("ruleset: " + violation.reason() + " (" + violation.rule() + ")");
+        });
         JsonNode seedNode = body.get("seed");
         if (seedNode == null || !seedNode.isIntegralNumber()) {
             throw new DecodeError("bootstrap request must carry an integer \"seed\"");

@@ -122,8 +122,12 @@ class CodecContractTest {
      * CollateralDamageChoiceAwaited} is removed and replaced by {@code CollateralDamageTriggered} and
      * {@code CollateralDamageResolved} (raw form {@code (OrderId, TriggeredCollateralDamage)},
      * redacted to {@code (int skirmishIndex, BattleSide side)}).
+     *
+     * <p>205 -&gt; 212 with rulesEngine #72 (the optional rules): {@code FactionDealt}, {@code
+     * UnplacedPlanetsReturned}, {@code SpecialOrderTokenRemoved}, {@code EventDeckRebuilt}, {@code
+     * ResourceTokensOwed}, {@code OwedResourceTokensTaken}, {@code EliminatedPlayerPiecesRemoved}.
      */
-    private static final int EVENT_SURFACE_COUNT = 205;
+    private static final int EVENT_SURFACE_COUNT = 212;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -166,8 +170,11 @@ class CodecContractTest {
      *
      * <p>205 -&gt; 206 with {@code .engine-ref} {@code 42a5e5d} -&gt; {@code c97ca3f}: {@code
      * UnitAlreadyInArea} (rulesEngine #48, a move into the area the unit already stands in).
+     *
+     * <p>206 -&gt; 208 with rulesEngine #72: {@code AreaHeldByTeammate}, {@code
+     * SpecialOrderTokenNotRemovable}.
      */
-    private static final int REJECTION_SURFACE_COUNT = 206;
+    private static final int REJECTION_SURFACE_COUNT = 208;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
@@ -195,7 +202,8 @@ class CodecContractTest {
         // two set-difference assertions above verify independently of this number.
         // 110 -> 111 with `.engine-ref` 5124302 -> 401b8b1: UseDesperateMeasures (rulesEngine #38).
         // 111 -> 112 with `.engine-ref` 401b8b1 -> 6e614ce: UseSubtlePlanning (rulesEngine #39).
-        assertEquals(112, permitted.size(), "verified Command surface count drifted from 112");
+        // 112 -> 114 with rulesEngine #72: ExecuteOrderRemovingToken, TakeOwedResourceTokens.
+        assertEquals(114, permitted.size(), "verified Command surface count drifted from 114");
     }
 
     @Test

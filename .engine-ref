@@ -273,4 +273,10 @@
 #
 # ── 2026-12-27: on to 5a6d923 (rulesEngine `main`) ────────────────────────────────────────────
 # 88ebcca -> 815723f8a0b8e839709104e14f802977d78479e8. `legalCommands` offers Storage Facilities. No wire change.
-815723f8a0b8e839709104e14f802977d78479e8
+#
+# ── 2026-12-27: on to fcba912 (rulesEngine `main`) ────────────────────────────────────────────
+# 5a6d923 -> 2dbe2fbb687c25312cb16f68c546363d089226ae, the optional rules and game modes (#72). Two new
+# commands, `ExecuteOrderRemovingToken` and `TakeOwedResourceTokens` (112 -> 114, two `CommandCodec`
+# lines); seven events (205 -> 212) and two rejections (206 -> 208); `Player.lostComponents` and
+# `RegroupingFrame.owedResourceTokens`, encoded by the generic record walk.
+2dbe2fbb687c25312cb16f68c546363d089226ae

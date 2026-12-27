@@ -128,7 +128,7 @@ never hand-write it. Variants ride along on the same switch:
 
 ```ini
 SCBG_BROODWAR=true
-SCBG_VARIANTS='"LARGER_GALAXY","TEAM_PLAY"'
+SCBG_VARIANTS='"LARGER_GALAXY","RANDOMIZED_FACTIONS"'
 ```
 
 `SCBG_VARIANTS` holds JSON array *elements* — each `engine.state.Variant` name double-quoted, the
@@ -146,7 +146,8 @@ Three things worth knowing:
   *without* `SCBG_BROODWAR` is the one combination that fails, with a "partial game configuration"
   error naming all three.
 - **A typo fails startup, loudly.** Anything that is not a JSON boolean, or a name that is not a
-  real `Variant`, is rejected by name at boot rather than quietly dealing a base game.
+  real `Variant`, is rejected by name at boot rather than quietly dealing a base game. So are options
+  that don't go together or don't fit the number of players (Team Play needs four or six).
 
 Changing the ruleset only affects games this container *provisions*. A game pinned with
 `SCBG_GAME_ID` is folded from its journal, whose header already records the ruleset it was created

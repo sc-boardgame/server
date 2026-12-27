@@ -758,6 +758,14 @@ class CommandCodecRoundTripTest {
         assertRoundTrips(new Command.UndepleteResourceCards(PLAYER, HashTreePSet.empty()));
     }
 
+    /** The optional rules' two commands (Disposable Special Orders, Survival). */
+    @Test
+    void optionalRuleCommandsRoundTrip() {
+        assertRoundTrips(new Command.ExecuteOrderRemovingToken(PLAYER, new OrderId(PLAYER, OrderType.BUILD, true, 0)));
+        assertRoundTrips(new Command.TakeOwedResourceTokens(
+                PLAYER, Map.of(ResourceType.MINERAL, 2, ResourceType.GAS, 1)));
+    }
+
     /** {@code PlaceHero}'s {@code Optional<UnitId>} (HERO-BW-050's destroy-to-free-a-figure case). */
     @Test
     void placeHeroRoundTripsTheOptionalDestroyedFigure() {
