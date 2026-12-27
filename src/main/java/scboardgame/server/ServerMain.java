@@ -11,6 +11,7 @@ import engine.state.Ruleset;
 import io.javalin.Javalin;
 import io.javalin.config.JavalinConfig;
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -23,6 +24,8 @@ import scboardgame.server.bootstrap.Bootstrap;
 import scboardgame.server.bootstrap.GameConfig;
 import scboardgame.server.bugreport.BugReportConfig;
 import scboardgame.server.bugreport.BugReportHandler;
+import scboardgame.server.chat.ChatHandler;
+import scboardgame.server.chat.ChatRoom;
 import scboardgame.server.host.GameHost;
 import scboardgame.server.host.GameHostRegistry;
 import scboardgame.server.host.InMemoryJournal;
@@ -423,6 +426,7 @@ public final class ServerMain {
         GameHostRegistry registry = new GameHostRegistry(
                 new GameHostRegistry.Session(host, seats, players, ruleset, gameId));
         String adminToken = resolveAdminToken(System.getenv(ADMIN_TOKEN_ENV));
+        ChatRoom chat = new ChatRoom(Clock.systemUTC(), host::say);
 
         // Javalin 7's routing surface is `JavalinConfig.routes` (a `JavalinDefaultRoutingApi`),
         // reached only from inside `Javalin.create(config -> ...)` — not chained off the
@@ -433,6 +437,7 @@ public final class ServerMain {
             new ReadHandlers(registry).register(config.routes);
             new ViewHandler(host, seats).register(config.routes);
             new SseChannel(host, seats, sseSubscriberCapacity).register(config.routes);
+            new ChatHandler(chat, seats).register(config.routes);
             new AdminHandlers(registry, catalog, adminToken).register(config.routes);
             // Registry-resolved like the command/read handlers, so a report always describes the
             // game that is live right now rather than whichever one started the process.

@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import scboardgame.server.chat.ChatMessage;
 
 /**
  * The single stateful object (architecture.md §2.1): owns the one authoritative {@code
@@ -179,6 +180,11 @@ public final class GameHost implements AutoCloseable {
 
     public void unsubscribe(Subscriber subscriber) {
         subscribers.remove(subscriber);
+    }
+
+    /** Hands a chat message to every subscriber. It touches neither the state nor the journal. */
+    public void say(ChatMessage message) {
+        subscribers.forEach(subscriber -> subscriber.hear(message));
     }
 
     /**
