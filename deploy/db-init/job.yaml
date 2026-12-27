@@ -110,9 +110,11 @@ spec:
             requests:
               cpu: 100m
               memory: 512Mi
+              ephemeral-storage: 64Mi
             limits:
               cpu: "1"
               memory: 1Gi
+              ephemeral-storage: 512Mi
           volumeMounts:
             - name: tmp
               mountPath: /tmp

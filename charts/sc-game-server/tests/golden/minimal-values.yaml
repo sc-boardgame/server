@@ -192,9 +192,11 @@ spec:
           resources:
             limits:
               cpu: "1"
+              ephemeral-storage: 512Mi
               memory: 1Gi
             requests:
               cpu: 100m
+              ephemeral-storage: 64Mi
               memory: 512Mi
           volumeMounts:
             # readOnlyRootFilesystem is on; the JVM still writes hsperfdata and temp files.
