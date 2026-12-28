@@ -249,7 +249,8 @@ always the whole picture; count the times down until the next one.
 
 ### Keepalive comments
 
-Every 15s that passes with nothing to deliver, the server writes an SSE comment line:
+A quarter of a second after the last message, and then every 15s that passes with nothing to deliver,
+the server writes an SSE comment line:
 
 ```
 : keepalive
@@ -261,7 +262,8 @@ It carries no `id:` and no `data:`, so it is invisible to a spec-compliant clien
 connection still carries bytes: without it, intermediaries reap a quiet stream and neither end finds
 out. If you drive the stream yourself rather than via `EventSource`, treat *any* traffic (comments
 included) as liveness, and treat a long silence as a dead connection to reconnect rather than as a
-quiet game.
+quiet game. The early one is for Safari on iPhones, which can hold back the end of an HTTP/2 stream
+until more data comes.
 
 ### Reconnect / resume — `Last-Event-ID`
 

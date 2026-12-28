@@ -165,6 +165,12 @@ public final class SseChannel {
     public static final long DEFAULT_KEEPALIVE_MILLIS = 15_000L;
 
     /**
+     * How long after the last message a comment follows it. Safari on iPhones can hold back the end of
+     * an HTTP/2 stream until more data comes, so without this a message is seen up to a keepalive late.
+     */
+    static final long FOLLOW_UP_MILLIS = 250L;
+
+    /**
      * Streams one seat may have open. A player has a tab or two, and a phone that lost its connection
      * leaves one behind until the next keepalive; past this the oldest is closed.
      */
@@ -445,8 +451,12 @@ public final class SseChannel {
      * argument depends on; a timeout is not a delivery and cannot reorder it.
      */
     private void drainLive(SseClient client, Subscriber subscriber, long skipUpTo) throws InterruptedException {
+        // What was sent before, a backfill for example, needs its follow-up too.
+        boolean followUp = true;
         while (!client.terminated()) {
-            Subscriber.Item item = subscriber.poll(keepAliveMillis, TimeUnit.MILLISECONDS);
+            long patience = followUp ? Math.min(FOLLOW_UP_MILLIS, keepAliveMillis) : keepAliveMillis;
+            Subscriber.Item item = subscriber.poll(patience, TimeUnit.MILLISECONDS);
+            followUp = item != null;
             if (item == null) {
                 // Nothing to send, so send nothing — but say so out loud. See this class's own
                 // keepalive note: the write both holds the connection open through whatever is

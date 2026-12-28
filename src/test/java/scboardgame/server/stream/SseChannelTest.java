@@ -346,6 +346,33 @@ class SseChannelTest {
         }
     }
 
+    /** Safari on iPhones can show a message only once more data follows it, and a turn is often the last one for minutes. */
+    @Test
+    void aCommentFollowsTheLastMessageLongBeforeTheKeepalive() throws Exception {
+        harness = new TwoPathHarness(SEED);
+        PlayerId seat = harness.players().get(0);
+        HttpRequest request = HttpRequest.newBuilder(URI.create(harness.baseUrl() + SseChannel.PATH))
+                .header("Authorization", "Bearer " + harness.tokenFor(seat))
+                .header("Accept", "text/event-stream")
+                .GET()
+                .build();
+        HttpResponse<InputStream> response = CLIENT.send(request, HttpResponse.BodyHandlers.ofInputStream());
+
+        try (BufferedReader reader =
+                new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8))) {
+            assertTrue(readLineWithTimeout(reader, java.time.Duration.ofSeconds(5)).startsWith(":"));
+            driveOneCommand(harness.host(), harness.players());
+            boolean message = false;
+            String line;
+            do {
+                line = readLineWithTimeout(reader, java.time.Duration.ofSeconds(5));
+                message |= line != null && line.startsWith("data:");
+            } while (line != null && !(message && line.startsWith(":")));
+            assertTrue(message, "the command brought no message");
+            assertTrue(line != null, "nothing followed the last message");
+        }
+    }
+
     // -- driving helpers (mirrors host.GameDriver's/HttpServerTest's heuristic, reimplemented locally) --
 
     private void driveOneCommand() {
