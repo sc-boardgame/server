@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/sc-boardgame/server/compare/v0.6.0...v0.7.0) (2026-12-28)
+
+
+### Features
+
+* let a player forfeit the game ([#17](https://github.com/sc-boardgame/server/issues/17)) ([513642a](https://github.com/sc-boardgame/server/commit/513642a6463f2447efc4095457f119506fedeb0d))
+
 ## [0.6.0](https://github.com/sc-boardgame/server/compare/v0.5.1...v0.6.0) (2026-12-28)
 
 
