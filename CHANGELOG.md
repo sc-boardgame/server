@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1](https://github.com/sc-boardgame/server/compare/v0.7.0...v0.7.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **deps:** count only R&D modules toward the Special Order Pool limit ([#19](https://github.com/sc-boardgame/server/issues/19)) ([7508df3](https://github.com/sc-boardgame/server/commit/7508df3d9d0859538b53cf829d5752b4bb821131))
+* follow the last message of the event stream with a comment ([#21](https://github.com/sc-boardgame/server/issues/21)) ([e04e2c5](https://github.com/sc-boardgame/server/commit/e04e2c50f1b4665cd6ccf0c52a6e44b908da10d5))
+
 ## [0.7.0](https://github.com/sc-boardgame/server/compare/v0.6.0...v0.7.0) (2026-12-28)
 
 
