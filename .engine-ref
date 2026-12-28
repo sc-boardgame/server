@@ -290,4 +290,4 @@
 # One command, `Forfeit` (117 -> 118); two events (220 -> 222) and one rejection (214 -> 215); `GameState.forfeited`.
 # ── 2026-12-28: nobody waits for an eliminated player (rulesEngine#8) ─────────────────────────
 # Two events (222 -> 224): `RegroupingDecisionsDropped`, `LeadershipCardDecisionLapsed`.
-080f13a96ba770a06bd0e833a36196c50d5127bc
+2e86b51145bbb7d1cdf5ba8c43dcf71a2fb336c0
