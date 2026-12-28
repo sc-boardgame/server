@@ -2,7 +2,6 @@ package scboardgame.server.auth;
 
 import engine.state.PlayerId;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * The manager-supplied {@link Seats} implementation: takes seat tokens that were minted
@@ -31,12 +30,10 @@ import java.util.Optional;
  * usable oracle; adding a constant-time comparison would be security theatre over the real
  * property, which is entropy.
  */
-public final class InjectedSeats implements Seats {
-
-    private final TokenTable table;
+public final class InjectedSeats extends TokenTable {
 
     private InjectedSeats(Map<PlayerId, String> tokensByPlayer) {
-        this.table = new TokenTable(tokensByPlayer);
+        super(tokensByPlayer);
     }
 
     /**
@@ -54,30 +51,5 @@ public final class InjectedSeats implements Seats {
             throw new IllegalArgumentException("no seat tokens supplied");
         }
         return new InjectedSeats(tokensByPlayer);
-    }
-
-    @Override
-    public Optional<PlayerId> resolve(String token) {
-        return table.resolve(token);
-    }
-
-    @Override
-    public Map<PlayerId, String> tokensByPlayer() {
-        return table.tokensByPlayer();
-    }
-
-    @Override
-    public void replaceToken(PlayerId player, String token) {
-        table.replace(player, token);
-    }
-
-    @Override
-    public boolean isAi(PlayerId player) {
-        return table.isAi(player);
-    }
-
-    @Override
-    public void setAi(PlayerId player, boolean ai) {
-        table.setAi(player, ai);
     }
 }

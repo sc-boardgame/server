@@ -8,8 +8,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Which token opens which seat. Requests read it while {@link #replace} may be changing it. */
-final class TokenTable {
+/** Which token opens which seat. Requests read it while {@link #replaceToken} may be changing it. */
+abstract class TokenTable implements Seats {
 
     private volatile Map<PlayerId, String> byPlayer;
     private volatile Map<String, PlayerId> byToken;
@@ -20,16 +20,19 @@ final class TokenTable {
         install(tokensByPlayer);
     }
 
-    Optional<PlayerId> resolve(String token) {
+    @Override
+    public final Optional<PlayerId> resolve(String token) {
         return token == null || token.isEmpty() ? Optional.empty() : Optional.ofNullable(byToken.get(token));
     }
 
-    Map<PlayerId, String> tokensByPlayer() {
+    @Override
+    public final Map<PlayerId, String> tokensByPlayer() {
         return byPlayer;
     }
 
     /** @throws IllegalArgumentException as the constructor does, or if there is no such seat */
-    synchronized void replace(PlayerId player, String token) {
+    @Override
+    public final synchronized void replaceToken(PlayerId player, String token) {
         if (!byPlayer.containsKey(player)) {
             throw new IllegalArgumentException("there is no seat \"" + player.leader() + "\"");
         }
@@ -38,11 +41,13 @@ final class TokenTable {
         install(next);
     }
 
-    boolean isAi(PlayerId player) {
+    @Override
+    public final boolean isAi(PlayerId player) {
         return ai.contains(player);
     }
 
-    void setAi(PlayerId player, boolean isAi) {
+    @Override
+    public final void setAi(PlayerId player, boolean isAi) {
         if (isAi) {
             ai.add(player);
         } else {

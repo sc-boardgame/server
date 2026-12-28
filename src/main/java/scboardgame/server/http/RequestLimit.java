@@ -63,7 +63,7 @@ public final class RequestLimit {
             if (left < 1) {
                 return false;
             }
-            left--;
+            left -= 1;
             return true;
         }
     }
