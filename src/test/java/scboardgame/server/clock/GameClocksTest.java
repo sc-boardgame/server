@@ -90,6 +90,22 @@ class GameClocksTest {
     }
 
     @Test
+    void aTurnTheServerPlaysIsNoStrikeIfThePlayerShowsUpMeanwhile() {
+        try (Table table = Table.seated(2)) {
+            PlayerId late = table.toMove().getFirst();
+            table.pass(Table.LIMIT);
+            table.pass(Table.LIMIT);
+            table.clocks.present(late);
+            for (int i = 0; i < 500 && table.toMove().contains(late); i++) {
+                table.pass(GameClocks.PACE);
+            }
+            table.pass(Duration.ZERO);
+            assertFalse(table.seat(late).random());
+            assertEquals(0, table.seat(late).strikes());
+        }
+    }
+
+    @Test
     void completedTurnsEarnExtensionsUpToTheMost() {
         try (Table table = Table.seated(2)) {
             for (int i = 0; i < 3_000 && !table.over(); i++) {

@@ -91,6 +91,8 @@ public final class GameClocks implements AutoCloseable {
         private int moves;
         private boolean helped;
         private int strikes;
+        /** Showed up while the server was moving for them, so this turn is no strike. */
+        private boolean here;
         /** Nobody is left to vote, so the game waits for the player after all. */
         private boolean waiting;
 
@@ -406,6 +408,7 @@ public final class GameClocks implements AutoCloseable {
         } else {
             seat.left = Duration.ZERO;
             seat.random = true;
+            seat.here = false;
             seat.moves = 0;
         }
     }
@@ -425,7 +428,7 @@ public final class GameClocks implements AutoCloseable {
         seat.moves = 0;
         refill(seat);
         changed = true;
-        if (by(seat) != By.HUMAN || eliminated(seat.player) || ++seat.strikes < STRIKES) {
+        if (by(seat) != By.HUMAN || seat.here || eliminated(seat.player) || ++seat.strikes < STRIKES) {
             return;
         }
         List<PlayerId> voters = seats.values().stream()
@@ -459,7 +462,11 @@ public final class GameClocks implements AutoCloseable {
     /** The player of a seat is there: they moved, or said so. Ends a vote about them. */
     public synchronized void present(PlayerId player) {
         Seat seat = seats.get(player);
-        if (seat == null || (seat.strikes == 0 && !seat.waiting)) {
+        if (seat == null) {
+            return;
+        }
+        seat.here = true;
+        if (seat.strikes == 0 && !seat.waiting) {
             return;
         }
         seat.strikes = 0;
