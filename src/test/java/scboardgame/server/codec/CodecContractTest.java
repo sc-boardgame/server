@@ -140,8 +140,10 @@ class CodecContractTest {
      * <p>224 -&gt; 227 with undo: {@code UndoPointSet}, {@code UndoPointsCleared}, {@code MoveUndone}.
      *
      * <p>227 -&gt; 228: {@code CombatCardReturnedToDeck}.
+     *
+     * <p>228 -&gt; 229: {@code CloakWithdrawalImpossible}.
      */
-    private static final int EVENT_SURFACE_COUNT = 228;
+    private static final int EVENT_SURFACE_COUNT = 229;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
