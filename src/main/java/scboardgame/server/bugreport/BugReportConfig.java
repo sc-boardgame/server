@@ -69,6 +69,11 @@ public record BugReportConfig(Optional<Destination> destination) {
             return URI.create(apiBaseUrl + "/repos/" + owner + "/" + repo + "/issues");
         }
 
+        /** {@code <apiBaseUrl>/repos/<owner>/<repo>}. */
+        public URI repositoryUri() {
+            return URI.create(apiBaseUrl + "/repos/" + owner + "/" + repo);
+        }
+
         /** {@code <owner>/<repo>} — safe to log and to put in an error message. */
         public String slug() {
             return owner + "/" + repo;

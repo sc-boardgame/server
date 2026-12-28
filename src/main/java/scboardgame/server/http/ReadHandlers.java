@@ -81,7 +81,7 @@ public final class ReadHandlers {
      * {@code {"apiVersion":1,"round":<int>,"phase":"<SETUP|PLANNING|EXECUTION|REGROUPING|
      * GAME_OVER>","currentPlayer":<leader-string-or-null>}} — public, no viewpoint, derived purely
      * from {@code flow.stack()} (architecture.md §8). A game whose time is up is over too. {@code
-     * aiWanted} lists the seats the players voted to give to an AI.
+     * ai} lists the seats an AI plays, {@code aiWanted} those the players voted to give to one.
      */
     private void status(Context ctx) {
         GameStatus status = registry.current().host().status();
@@ -91,6 +91,8 @@ public final class ReadHandlers {
         boolean timeUp = clocks.timeUp();
         body.put("phase", (timeUp ? GameStatus.Phase.GAME_OVER : status.phase()).name());
         body.put("timeUp", timeUp);
+        ArrayNode ais = body.putArray("ai");
+        clocks.ais().forEach(player -> ais.add(player.leader()));
         ArrayNode aiWanted = body.putArray("aiWanted");
         clocks.aiWanted().keySet().forEach(player -> aiWanted.add(player.leader()));
         Optional<PlayerId> currentPlayer = timeUp ? Optional.empty() : status.currentPlayer();

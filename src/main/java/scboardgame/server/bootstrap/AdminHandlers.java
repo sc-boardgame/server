@@ -17,6 +17,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
 import org.pcollections.TreePVector;
 import scboardgame.server.auth.InMemorySeats;
 import scboardgame.server.auth.Seats;
@@ -66,11 +68,18 @@ import scboardgame.server.host.Journal;
  * Forces a {@link GameSnapshot} of the live session's current {@code GameState} + its watermark to
  * the file named in the request body — a pure fold-shortcut cache (architecture.md §7), never
  * something a future load is required to use.
+ *
+ * <h2>{@code PUT /admin/seats/{player}/token}</h2>
+ *
+ * Gives a seat the token in the body ({@code {"token":"...", "ai":false}}) and closes the seat's open
+ * event streams, so that whoever held it before is out. {@code ai} says whether an AI plays it from now on. The caller must put the same token wherever this
+ * container reads {@code SCBG_SEAT_TOKENS} from, or a restart brings the old one back.
  */
 public final class AdminHandlers {
 
     public static final String BOOTSTRAP_PATH = "/admin/bootstrap";
     public static final String SNAPSHOT_PATH = "/admin/snapshot";
+    public static final String SEAT_TOKEN_PATH = "/admin/seats/{player}/token";
 
     /** The admin token header (architecture.md §6's seat-token header is reserved for {@code Authorization}). */
     public static final String ADMIN_TOKEN_HEADER = AdminAuth.HEADER;
@@ -78,11 +87,17 @@ public final class AdminHandlers {
     private final GameHostRegistry registry;
     private final Catalog catalog;
     private final AdminAuth auth;
+    private final Consumer<PlayerId> disconnect;
 
-    public AdminHandlers(GameHostRegistry registry, Catalog catalog, AdminAuth auth) {
+    /** What a manager mints, and nothing that {@code SCBG_SEAT_TOKENS} could not carry. */
+    private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{32,512}={0,2}");
+
+    /** @param disconnect closes the open event streams of a seat */
+    public AdminHandlers(GameHostRegistry registry, Catalog catalog, AdminAuth auth, Consumer<PlayerId> disconnect) {
         this.registry = registry;
         this.catalog = catalog;
         this.auth = auth;
+        this.disconnect = disconnect;
     }
 
     /**
@@ -97,6 +112,7 @@ public final class AdminHandlers {
     public void register(JavalinDefaultRoutingApi routes) {
         routes.post(BOOTSTRAP_PATH, this::bootstrap);
         routes.post(SNAPSHOT_PATH, this::snapshot);
+        routes.put(SEAT_TOKEN_PATH, this::replaceSeatToken);
         routes.exception(AdminAuth.AdminUnauthorizedException.class, (e, ctx) -> {
             ObjectNode body = OutboundJson.mapper().createObjectNode();
             body.put("apiVersion", OutboundJson.API_VERSION);
@@ -136,6 +152,32 @@ public final class AdminHandlers {
         response.put("watermark", watermark);
         response.put("file", file.toString());
         ctx.status(200).json(response);
+    }
+
+    private void replaceSeatToken(Context ctx) {
+        auth.require(ctx);
+        JsonNode body = parseBody(ctx.body());
+        JsonNode token = body.path("token");
+        JsonNode ai = body.path("ai");
+        if (!ai.isMissingNode() && !ai.isBoolean()) {
+            throw new DecodeError("\"ai\" must be true or false");
+        }
+        if (!token.isTextual() || !TOKEN.matcher(token.textValue()).matches()) {
+            throw new DecodeError("\"token\" must be 32 to 512 characters of URL-safe base64");
+        }
+        PlayerId player = new PlayerId(ctx.pathParam("player"));
+        Seats seats = registry.current().seats();
+        if (!seats.tokensByPlayer().containsKey(player)) {
+            throw new DecodeError("there is no seat \"" + player.leader() + "\"");
+        }
+        try {
+            seats.replaceToken(player, token.textValue());
+        } catch (IllegalArgumentException e) {
+            throw new DecodeError(e.getMessage());
+        }
+        seats.setAi(player, ai.asBoolean(false));
+        disconnect.accept(player);
+        ctx.status(204);
     }
 
     // -- bootstrap sources --

@@ -26,7 +26,7 @@ import java.util.List;
  */
 final class FakeGitHub implements AutoCloseable {
 
-    /** One received request, in the only two dimensions these tests care about. */
+    /** One received issue, in the only two dimensions these tests care about. */
     record Received(String path, String authorization, String body) {
     }
 
@@ -36,6 +36,7 @@ final class FakeGitHub implements AutoCloseable {
     private volatile int status = 201;
     private volatile String body = "{\"number\":42,\"html_url\":\"https://github.com/acme/widgets/issues/42\"}";
     private volatile boolean echoAuthorization;
+    private volatile boolean isPrivate = true;
 
     private FakeGitHub(HttpServer server) {
         this.server = server;
@@ -68,6 +69,11 @@ final class FakeGitHub implements AutoCloseable {
         this.echoAuthorization = true;
     }
 
+    /** Lets everybody read the issues. */
+    void makePublic() {
+        this.isPrivate = false;
+    }
+
     List<Received> received() {
         return List.copyOf(received);
     }
@@ -85,12 +91,20 @@ final class FakeGitHub implements AutoCloseable {
         try (InputStream in = exchange.getRequestBody()) {
             requestBody = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
+        if (exchange.getRequestMethod().equals("GET")) {
+            answer(exchange, 200, "{\"private\":" + isPrivate + "}");
+            return;
+        }
         String authorization = exchange.getRequestHeaders().getFirst("Authorization");
         received.add(new Received(exchange.getRequestURI().getPath(), authorization, requestBody));
 
         String responseBody = echoAuthorization
                 ? "{\"message\":\"Bad credentials for " + authorization + "\"}"
                 : body;
+        answer(exchange, status, responseBody);
+    }
+
+    private static void answer(HttpExchange exchange, int status, String responseBody) throws IOException {
         byte[] bytes = responseBody.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json");
         exchange.sendResponseHeaders(status, bytes.length);

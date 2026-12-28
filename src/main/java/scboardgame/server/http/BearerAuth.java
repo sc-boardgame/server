@@ -2,6 +2,7 @@ package scboardgame.server.http;
 
 import engine.state.PlayerId;
 import io.javalin.http.Context;
+import java.util.Optional;
 import scboardgame.server.auth.Seats;
 
 /**
@@ -34,6 +35,11 @@ public final class BearerAuth {
         }
         return seats.resolve(token)
                 .orElseThrow(() -> new UnauthorizedException("unknown or invalid bearer token"));
+    }
+
+    /** The seat whose token the request carries, if it carries one. */
+    static Optional<PlayerId> seatOf(Context ctx, Seats seats) {
+        return Optional.ofNullable(extractToken(ctx.header("Authorization"))).flatMap(seats::resolve);
     }
 
     private static String extractToken(String header) {

@@ -188,6 +188,7 @@ class TokenNeverLeaksTest {
     private HttpResponse<String> post(String body) throws Exception {
         return CLIENT.send(HttpRequest.newBuilder(URI.create(baseUrl + "/api/bug-report"))
                         .header("Content-Type", "application/json")
+                        .header("Authorization", "Bearer " + running.seats().tokensByPlayer().values().iterator().next())
                         .POST(HttpRequest.BodyPublishers.ofString(body))
                         .build(),
                 HttpResponse.BodyHandlers.ofString());

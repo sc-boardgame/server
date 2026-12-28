@@ -7,7 +7,11 @@ import engine.view.RedactedEvent;
 import io.javalin.http.HandlerType;
 import io.javalin.http.sse.SseClient;
 import io.javalin.router.JavalinDefaultRoutingApi;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import scboardgame.server.auth.Seats;
@@ -160,6 +164,12 @@ public final class SseChannel {
      */
     public static final long DEFAULT_KEEPALIVE_MILLIS = 15_000L;
 
+    /**
+     * Streams one seat may have open. A player has a tab or two, and a phone that lost its connection
+     * leaves one behind until the next keepalive; past this the oldest is closed.
+     */
+    public static final int MAX_STREAMS_PER_SEAT = 12;
+
     private static final String LAST_EVENT_ID_HEADER = "Last-Event-ID";
 
     /**
@@ -183,6 +193,8 @@ public final class SseChannel {
     private final long keepAliveMillis;
     private Consumer<Subscriber> greeting = _ -> {
     };
+    /** Each seat's open streams, the oldest first. Guarded by itself. */
+    private final Map<PlayerId, Deque<SseClient>> open = new HashMap<>();
 
     public SseChannel(GameHost host, Seats seats) {
         this(host, seats, DEFAULT_SUBSCRIBER_CAPACITY);
@@ -291,10 +303,12 @@ public final class SseChannel {
         Thread worker = Thread.currentThread();
         client.onClose(() -> {
             host.unsubscribe(subscriber);
-            // A client-initiated disconnect must wake a `take()` blocked forever waiting for the
-            // next event that may never come.
-            worker.interrupt();
+            // Closed from outside (see `disconnect`): wake the wait for the next event.
+            if (Thread.currentThread() != worker) {
+                worker.interrupt();
+            }
         });
+        opened(seat, client);
 
         // Firefox priming byte: Javalin flushes the SSE response status/headers before this
         // method ever runs (see this class's own "Auth timing" note above), but on an otherwise
@@ -309,9 +323,10 @@ public final class SseChannel {
         // before returning). Emitting it here, once, ahead of the three-way branch below, covers
         // all three paths (no-Last-Event-ID drain, backfill+drain, and bootstrap-required) with a
         // single write.
-        client.sendComment(PRIMING_COMMENT);
-
         try {
+            client.sendComment(PRIMING_COMMENT);
+            // The seat may have been given a new token between the check above and `opened`.
+            BearerAuth.requireSeat(client.ctx(), seats);
             Long lastSeen = parseLastEventId(client.ctx().header(LAST_EVENT_ID_HEADER));
             if (lastSeen == null) {
                 // S4 behavior, unchanged: no history to resume, so no watermark comparison is
@@ -343,7 +358,41 @@ public final class SseChannel {
             Thread.currentThread().interrupt();
         } finally {
             host.unsubscribe(subscriber);
+            closed(seat, client);
             client.close();
+            // Javalin runs what is left of the request after this method. Once the connection is gone,
+            // Jetty may already have recycled the response, and Javalin 7.3.0 then handles the resulting
+            // exception with a handler that throws it again, without end and with a stack trace each time.
+            client.ctx().skipRemainingHandlers();
+        }
+    }
+
+    /** Closes every stream of this seat, for when its token was replaced. */
+    public void disconnect(PlayerId seat) {
+        List<SseClient> streams;
+        synchronized (open) {
+            streams = List.copyOf(open.getOrDefault(seat, new ArrayDeque<>()));
+        }
+        streams.forEach(SseClient::close);
+    }
+
+    private void opened(PlayerId seat, SseClient client) {
+        SseClient oldest = null;
+        synchronized (open) {
+            Deque<SseClient> streams = open.computeIfAbsent(seat, unused -> new ArrayDeque<>());
+            streams.addLast(client);
+            if (streams.size() > MAX_STREAMS_PER_SEAT) {
+                oldest = streams.removeFirst();
+            }
+        }
+        if (oldest != null) {
+            oldest.close();
+        }
+    }
+
+    private void closed(PlayerId seat, SseClient client) {
+        synchronized (open) {
+            open.getOrDefault(seat, new ArrayDeque<>()).remove(client);
         }
     }
 
@@ -426,13 +475,14 @@ public final class SseChannel {
         }
     }
 
-    /** {@code null} if absent/blank/unparseable — treated the same as "no history to resume". */
+    /** {@code null} if absent, blank or no event's number — treated the same as "no history to resume". */
     private static Long parseLastEventId(String header) {
         if (header == null || header.isBlank()) {
             return null;
         }
         try {
-            return Long.parseLong(header.trim());
+            long seq = Long.parseLong(header.trim());
+            return seq < 0 ? null : seq;
         } catch (NumberFormatException e) {
             return null;
         }

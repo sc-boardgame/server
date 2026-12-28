@@ -121,7 +121,7 @@ public final class IssueAssembler {
     public static GitHubIssues.NewIssue assemble(BugReportRequest request, String reporter,
                                                  ReportContext context, Instant filedAt) {
         String header = spoilerWarning()
-                + header(reporter, context, filedAt)
+                + header(reporter, context, filedAt, true)
                 + reportedTextSection(request)
                 + clientContextSection(request);
 
@@ -147,6 +147,20 @@ public final class IssueAssembler {
                 "client log lines", "_The client sent no event log._");
 
         String body = render(header, clientBlock, stateBlock, serverBlock);
+        return new GitHubIssues.NewIssue(title(request.text()), clip(body));
+    }
+
+    /**
+     * As {@link #assemble}, for an issue that the players can read while they are still playing: no
+     * state, no logs and no seed. The game id and the event number say where to look the rest up.
+     */
+    public static GitHubIssues.NewIssue assembleWithoutHidden(BugReportRequest request, String reporter,
+                                                              ReportContext context, Instant filedAt) {
+        String body = "> The game was still on when this was reported and anybody can read this issue, so the "
+                + "state, the logs and the seed are left out. The game is stored under its id.\n\n"
+                + header(reporter, context, filedAt, false)
+                + reportedTextSection(request)
+                + clientContextSection(request);
         return new GitHubIssues.NewIssue(title(request.text()), clip(body));
     }
 
@@ -211,7 +225,7 @@ public final class IssueAssembler {
                 + "tracker the players themselves can read while a game is still in progress.\n\n";
     }
 
-    private static String header(String reporter, ReportContext c, Instant filedAt) {
+    private static String header(String reporter, ReportContext c, Instant filedAt, boolean withSeed) {
         return "Filed automatically by the sc-boardgame server (`POST /api/bug-report`).\n\n"
                 + "| | |\n|---|---|\n"
                 + row("game id", code(c.gameId()))
@@ -221,7 +235,7 @@ public final class IssueAssembler {
                 + row("current player", c.currentPlayer())
                 + row("seats", String.join(", ", c.seats().stream().map(IssueAssembler::code).toList()))
                 + row("ruleset", code(c.ruleset()))
-                + row("RNG seed", code(String.valueOf(c.rngSeed())))
+                + (withSeed ? row("RNG seed", code(String.valueOf(c.rngSeed()))) : "")
                 + row("journal watermark (seq)", code(String.valueOf(c.watermark())))
                 + row("journal entries", String.valueOf(c.journalEntries()))
                 + row("catalog schemaVersion", code(String.valueOf(c.catalogSchemaVersion())))

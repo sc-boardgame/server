@@ -106,6 +106,29 @@ class ClockEndpointTest {
         assertEquals(0, MAPPER.readTree(get("/api/status").body()).get("aiWanted").size());
     }
 
+    @Test
+    void theServerIsToldWhichSeatsAreAisWithTheirTokens() throws Exception {
+        start(Map.of(ClockConfig.TURN_TIMER, TIMER));
+        assertEquals(0, MAPPER.readTree(get("/api/status").body()).get("ai").size());
+        String token = running.seats().tokensByPlayer().get(Bootstrap.PLAYER_TWO);
+        HttpResponse<String> told = http.send(HttpRequest.newBuilder(uri("/admin/seats/player2/token"))
+                .header(AdminHandlers.ADMIN_TOKEN_HEADER, running.adminToken())
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"token\":\"" + token + "\",\"ai\":true}")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(204, told.statusCode(), told.body());
+        assertEquals("[\"player2\"]", MAPPER.readTree(get("/api/status").body()).get("ai").toString());
+        assertEquals(200, post(Bootstrap.PLAYER_TWO, "/api/clocks/back", "").statusCode(), "the same token still works");
+        for (int i = 0; i < 50 && !byOfPlayerTwo().equals("AI"); i++) {
+            Thread.sleep(50);
+        }
+        assertEquals("AI", byOfPlayerTwo());
+    }
+
+    private String byOfPlayerTwo() throws Exception {
+        HttpResponse<String> clocks = http.send(as(Bootstrap.PLAYER_ONE, "/api/clocks").build(), HttpResponse.BodyHandlers.ofString());
+        return MAPPER.readTree(clocks.body()).get("clocks").get("seats").get(1).get("by").textValue();
+    }
+
     private HttpResponse<String> get(String path) throws Exception {
         return http.send(HttpRequest.newBuilder(uri(path)).build(), HttpResponse.BodyHandlers.ofString());
     }

@@ -139,6 +139,11 @@ class GameClocksTest {
             assertEquals(By.AI, table.published.getLast().seats().get(1).by());
             assertEquals(Map.of(), table.clocks.aiWanted());
             assertEquals(Optional.empty(), table.clocks.refusal(TWO));
+
+            table.ais.remove(TWO);
+            table.pass(SECOND);
+            assertEquals(By.HUMAN, table.seat(TWO).by(), "somebody new has the seat");
+            assertEquals(Optional.empty(), table.clocks.refusal(TWO));
         }
     }
 

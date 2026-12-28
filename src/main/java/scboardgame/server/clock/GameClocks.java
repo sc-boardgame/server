@@ -262,6 +262,11 @@ public final class GameClocks implements AutoCloseable {
             By by = by(seat);
             if (by != seat.by) {
                 seat.by = by;
+                if (by == By.AI) {
+                    // Whoever has the seat after this AI starts afresh.
+                    seat.replaced = false;
+                    seat.offer = Optional.empty();
+                }
                 refill(seat);
                 changed = true;
             }
@@ -536,6 +541,11 @@ public final class GameClocks implements AutoCloseable {
         seats.values().stream().filter(seat -> by(seat) == By.AI_COMING)
                 .forEach(seat -> wanted.put(seat.player, seat.offer));
         return wanted;
+    }
+
+    /** The seats an AI plays, as far as the server was told. */
+    public List<PlayerId> ais() {
+        return seats.keySet().stream().filter(ai).toList();
     }
 
     public synchronized ClockSnapshot snapshot() {
