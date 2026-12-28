@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/sc-boardgame/server/compare/v0.5.0...v0.5.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* limits per seat and replaceable seat tokens ([#10](https://github.com/sc-boardgame/server/issues/10)) ([760a1e3](https://github.com/sc-boardgame/server/commit/760a1e3eec6db60b13b92e9dfd7d890525ad307a))
+
 ## [0.5.0](https://github.com/sc-boardgame/server/compare/v0.4.0...v0.5.0) (2026-12-27)
 
 
