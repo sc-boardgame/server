@@ -27,4 +27,17 @@ public interface Seats {
      * HTTP response ({@code GET /api/meta} must not leak tokens; architecture.md §8).
      */
     Map<PlayerId, String> tokensByPlayer();
+
+    /**
+     * Gives {@code player}'s seat a new token; the old one stops working at once. For a seat that
+     * somebody else takes over.
+     *
+     * @throws IllegalArgumentException if there is no such seat, or the token is blank or another seat's
+     */
+    void replaceToken(PlayerId player, String token);
+
+    /** Whether an AI plays this seat, as far as the server was told. */
+    boolean isAi(PlayerId player);
+
+    void setAi(PlayerId player, boolean ai);
 }

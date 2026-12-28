@@ -36,7 +36,7 @@ import scboardgame.server.persistence.PersistenceConfig;
  * only thing that decides where the request goes is {@code SC_BUGREPORT_GITHUB_API_BASE_URL}, and
  * every test here points it at a loopback stub.
  *
- * <p>Covers the whole documented contract: 201, 400 (empty text / malformed / oversized), 429, 502
+ * <p>Covers the whole documented contract: 201, 400 (empty text / malformed / oversized), 401, 429, 502
  * and 503.
  */
 class BugReportEndpointTest {
@@ -191,17 +191,38 @@ class BugReportEndpointTest {
     }
 
     @Test
-    void aValidSeatTokenAttributesTheReportAndAnInvalidOneIsNotAnError() throws Exception {
-        String token = running.seats().tokensByPlayer().values().iterator().next();
+    void whileTheGameIsOnAPublicIssueHoldsNothingThatAPlayerCouldNotKnow() throws Exception {
+        gitHub.makePublic();
+        playUntilBothPlayersExist();
+        GameState state = running.host().currentState();
+
+        HttpResponse<String> response = post("/api/bug-report",
+                "{\"text\":\"the map froze\",\"eventLog\":[\"you drew Stim Packs\"]}");
+
+        assertEquals(201, response.statusCode(), response.body());
+        String issueBody = MAPPER.readTree(gitHub.onlyRequest().body()).get("body").asText();
+        assertTrue(issueBody.contains("the map froze"));
+        assertTrue(issueBody.contains(running.gameId()), "where to look the rest up");
+        assertFalse(issueBody.contains(OutboundJson.encode(state.rng()).toString()), "the Rng");
+        assertFalse(issueBody.contains(String.valueOf(SEED)), "the seed");
+        assertFalse(issueBody.contains("you drew Stim Packs"), "the reporter's own cards");
+        for (Journal.Entry entry : running.host().journal().entriesFrom(0)) {
+            for (Event event : entry.events()) {
+                assertFalse(issueBody.contains(OutboundJson.encode(event).toString()), "a raw event");
+            }
+        }
+    }
+
+    @Test
+    void onlyASeatOfThisGameMayReport() throws Exception {
+        String token = running.seats().tokensByPlayer().get(running.players().get(1));
 
         assertEquals(201, postWithAuth("{\"text\":\"attributed\"}", token).statusCode());
-        assertTrue(MAPPER.readTree(gitHub.received().get(0).body()).get("body").asText()
-                .contains("(bearer token)"));
+        assertTrue(MAPPER.readTree(gitHub.onlyRequest().body()).get("body").asText()
+                .contains("seat `" + running.players().get(1).leader() + "`"));
 
-        assertEquals(201, postWithAuth("{\"text\":\"unattributed\"}", "not-a-real-token").statusCode(),
-                "a broken token is the situation a bug report exists for; it must not be a 401");
-        assertTrue(MAPPER.readTree(gitHub.received().get(1).body()).get("body").asText()
-                .contains("unauthenticated client"));
+        assertEquals(401, postWithAuth("{\"text\":\"who am I\"}", "not-a-real-token").statusCode());
+        assertEquals(1, gitHub.received().size());
     }
 
     // -- 400 -----------------------------------------------------------------------------------
@@ -320,6 +341,7 @@ class BugReportEndpointTest {
             HttpResponse<String> response = CLIENT.send(
                     HttpRequest.newBuilder(URI.create("http://localhost:" + offline.port() + "/api/bug-report"))
                             .header("Content-Type", "application/json")
+                            .header("Authorization", "Bearer " + tokenOfFirstSeat(offline))
                             .POST(HttpRequest.BodyPublishers.ofString("{\"text\":\"unreachable\"}"))
                             .build(),
                     HttpResponse.BodyHandlers.ofString());
@@ -336,7 +358,7 @@ class BugReportEndpointTest {
     // -- 429 -----------------------------------------------------------------------------------
 
     /**
-     * An unauthenticated endpoint that writes to somebody else's issue tracker needs a ceiling.
+     * An endpoint that writes to somebody else's issue tracker needs a ceiling.
      * {@link RateLimit} has its own unit test for the arithmetic; this one only proves the handler
      * is actually behind it and answers with a status a client can back off on.
      */
@@ -399,6 +421,10 @@ class BugReportEndpointTest {
         throw new AssertionError("Setup never minted both players");
     }
 
+    private static String tokenOfFirstSeat(ServerMain.Running server) {
+        return server.seats().tokensByPlayer().get(server.players().getFirst());
+    }
+
     private HttpResponse<String> get(String path) throws Exception {
         return CLIENT.send(HttpRequest.newBuilder(URI.create(baseUrl + path)).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
@@ -407,6 +433,7 @@ class BugReportEndpointTest {
     private HttpResponse<String> post(String path, String body) throws Exception {
         return CLIENT.send(HttpRequest.newBuilder(URI.create(baseUrl + path))
                         .header("Content-Type", "application/json")
+                        .header("Authorization", "Bearer " + tokenOfFirstSeat(running))
                         .POST(HttpRequest.BodyPublishers.ofString(body))
                         .build(),
                 HttpResponse.BodyHandlers.ofString());

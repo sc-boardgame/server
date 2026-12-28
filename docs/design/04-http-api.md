@@ -36,7 +36,7 @@ handlers are registered via `JavalinConfig.routes` (a `JavalinDefaultRoutingApi`
 | `GET /api/meta` | Game id, seats/players, ruleset, `apiVersion` | Non-secret — never exposes tokens |
 | `GET /api/health` | Liveness/readiness | Trivial |
 | `GET /api/bug-report/config` | Whether bug reporting is configured + the client's size budget | `{enabled, maxTextChars, maxRequestBytes}`; never the repository or the token |
-| `POST /api/bug-report` | File a GitHub issue carrying the report, the journal and the state | Public; `201` + `{url, number}`. See below |
+| `POST /api/bug-report` | File a GitHub issue carrying the report, the journal and the state | Bearer; `201` + `{url, number}`. See below |
 
 ### Lifecycle / admin (ch. 6, 7)
 
@@ -193,6 +193,7 @@ is standing right there, and reporting `enabled:false` at them would send them h
 ```
 disabled -> 503      (no body is read at all for a feature that is off)
 Content-Length cap -> 400   (refuse before buffering, not after)
+seat token -> 401
 rate limit -> 429    (so a flood of *malformed* bodies is bounded too, not just valid ones)
 parse -> 400
 GitHub -> 201 | 502
@@ -204,17 +205,9 @@ post-read check, itself under Javalin's own request-size ceiling.
 
 ### Limits, and why there are any
 
-128 KiB of body, 8 000 characters of freetext, 5 reports per client and 30 per server per 10 minutes
-(`RateLimit`). This is the only endpoint that causes a write to a **third party's** system, and —
-like every other viewpoint-free `/api` endpoint — it requires no token. Those two facts together are
-the whole argument: one stuck retry loop otherwise fills somebody's tracker. The per-client key is
-the peer address, never a client-supplied `X-Forwarded-For` (a rate limit a caller can rewrite is not
-one), so behind a proxy it degrades to a single shared bucket — which is why the **global** cap is
-the one that actually holds.
-
-No authentication is required, deliberately: a bug report is most valuable exactly when things are
-broken enough that the seat token is not working. A bearer token *is* honored when present, to
-attribute the issue to a seat; an unresolvable one is an unattributed report, not a `401`.
+128 KiB of body, 8 000 characters of freetext, 5 reports per seat and 30 per server per 10 minutes
+(`RateLimit`). This is the only endpoint that causes a write to a **third party's** system, so it
+also needs a seat token.
 
 ### The issue
 
@@ -223,7 +216,11 @@ opens with a warning that it carries unredacted state, then a table of server-au
 (`gameId`, round/phase, seats, ruleset, **RNG seed**, watermark, catalog `schemaVersion`, engine and
 server build), the freetext, the client context, the client's log, the full state and the journal.
 
-### Unredacted, on purpose
+### Unredacted, unless a player could read it
+
+While the game is on and the repository is not private (`GitHubIssues.isPrivate`, asked per report;
+no answer counts as "not private"), `IssueAssembler.assembleWithoutHidden` leaves out the state, both
+logs and the seed. Otherwise the report is complete:
 
 `ReportContext` takes the state from `GameHost.currentState()` — the raw snapshot, the accessor whose
 own Javadoc places it outside the redaction boundary — and the journal's raw `engine.event.Event`s,
@@ -233,9 +230,7 @@ seat*; a bug report answers a *maintainer*, and the class of bug worth reporting
 something impossible", "my opponent's move did not do what it should") is frequently invisible from
 inside the reporter's own slice — which is the half already known to be wrong.
 
-The cost is stated, not hidden: the body's first line says the issue contains every player's hidden
-information and would spoil an in-progress game. Where those issues land is
-`SC_BUGREPORT_GITHUB_REPO`'s job. The client's log stays in the report and is labelled explicitly as
+The body's first line says that the issue contains every player's hidden information. The client's log stays in the report and is labelled explicitly as
 *the reporting player's redacted view*, because a reader who mistakes a redacted slice for ground
 truth concludes the state is corrupt when it is merely hidden. See ch. 3's redaction-boundary section
 for how this sits alongside the (equally un-redacted, equally deliberate) persistence archive.
@@ -292,7 +287,7 @@ echoes the `Authorization` header back in its error body.
 - `409` — this container has been fenced out by another writer for the same game
   (`Unavailable(fenced = true)`, persistence P2's epoch fencing, ch. 6). Non-retryable against this
   process.
-- `429` — `POST /api/bug-report` only: past the per-client or global rate limit; carries
+- `429` — `POST /api/bug-report` only: past the per-seat or global rate limit; carries
   `Retry-After`.
 - `502` — `POST /api/bug-report` only: GitHub rejected the issue or was unreachable. Upstream, not
   this server, and explicitly not a `503` — there is nothing about this process to retry against.

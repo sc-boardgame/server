@@ -92,6 +92,55 @@ class AdminHandlersTest {
         assertEquals(200, commandResponse.statusCode(), commandResponse.body());
     }
 
+    // -- a new token for a seat --
+
+    private static final String NEW_TOKEN = "n".repeat(43);
+
+    @Test
+    void aSeatsNewTokenWorksAtOnceAndTheOldOneNoLonger() throws Exception {
+        String seat = running.players().get(0).leader();
+        String old = running.seats().tokensByPlayer().get(running.players().get(0));
+        String others = running.seats().tokensByPlayer().get(running.players().get(1));
+
+        HttpResponse<String> response = putToken(seat, running.adminToken(), "{\"token\":\"" + NEW_TOKEN + "\",\"ai\":true}");
+
+        assertEquals(204, response.statusCode(), response.body());
+        assertEquals(200, get("/api/view", NEW_TOKEN).statusCode());
+        assertEquals(401, get("/api/view", old).statusCode());
+        assertEquals(200, get("/api/view", others).statusCode());
+        assertTrue(running.seats().isAi(running.players().get(0)));
+        assertFalse(running.seats().isAi(running.players().get(1)));
+
+        assertEquals(204, putToken(seat, running.adminToken(), "{\"token\":\"" + "m".repeat(43) + "\"}").statusCode());
+        assertFalse(running.seats().isAi(running.players().get(0)), "a person took it over");
+    }
+
+    @Test
+    void aSeatsTokenIsOnlyReplacedForTheAdminAndByAUsableOne() throws Exception {
+        String seat = running.players().get(0).leader();
+        String old = running.seats().tokensByPlayer().get(running.players().get(0));
+        String others = running.seats().tokensByPlayer().get(running.players().get(1));
+        String fine = "{\"token\":\"" + NEW_TOKEN + "\"}";
+
+        assertEquals(401, putToken(seat, null, fine).statusCode());
+        assertEquals(401, putToken(seat, old, fine).statusCode());
+        assertEquals(400, putToken("nobody", running.adminToken(), fine).statusCode());
+        assertEquals(400, putToken(seat, running.adminToken(), "{}").statusCode());
+        assertEquals(400, putToken(seat, running.adminToken(), "{\"token\":\"short\"}").statusCode());
+        assertEquals(400, putToken(seat, running.adminToken(), "{\"token\":\"" + others + "\"}").statusCode());
+        assertEquals(400, putToken(seat, running.adminToken(), "{\"token\":\"" + NEW_TOKEN + "\",\"ai\":\"yes\"}").statusCode());
+        assertEquals(200, get("/api/view", old).statusCode());
+    }
+
+    private HttpResponse<String> putToken(String seat, String adminToken, String body) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(baseUrl + "/admin/seats/" + seat + "/token"))
+                .PUT(HttpRequest.BodyPublishers.ofString(body));
+        if (adminToken != null) {
+            request.header("X-Admin-Token", adminToken);
+        }
+        return CLIENT.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
     @Test
     void bootstrapWithoutAnAdminTokenIsUnauthorized() throws Exception {
         String body = """

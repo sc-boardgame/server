@@ -1,10 +1,7 @@
 package scboardgame.server.auth;
 
 import engine.state.PlayerId;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * The manager-supplied {@link Seats} implementation: takes seat tokens that were minted
@@ -33,14 +30,10 @@ import java.util.Optional;
  * usable oracle; adding a constant-time comparison would be security theatre over the real
  * property, which is entropy.
  */
-public final class InjectedSeats implements Seats {
+public final class InjectedSeats extends TokenTable {
 
-    private final Map<String, PlayerId> byToken;
-    private final Map<PlayerId, String> byPlayer;
-
-    private InjectedSeats(Map<String, PlayerId> byToken, Map<PlayerId, String> byPlayer) {
-        this.byToken = byToken;
-        this.byPlayer = byPlayer;
+    private InjectedSeats(Map<PlayerId, String> tokensByPlayer) {
+        super(tokensByPlayer);
     }
 
     /**
@@ -54,37 +47,9 @@ public final class InjectedSeats implements Seats {
      *         authorized to act as another.
      */
     public static InjectedSeats of(Map<PlayerId, String> tokensByPlayer) {
-        Map<String, PlayerId> byToken = new LinkedHashMap<>();
-        Map<PlayerId, String> byPlayer = new LinkedHashMap<>();
-        tokensByPlayer.forEach((player, token) -> {
-            if (token == null || token.isBlank()) {
-                throw new IllegalArgumentException(
-                        "seat \"" + player.leader() + "\" was given a blank token");
-            }
-            PlayerId clash = byToken.putIfAbsent(token, player);
-            if (clash != null) {
-                throw new IllegalArgumentException(
-                        "seats \"" + clash.leader() + "\" and \"" + player.leader() + "\" were given "
-                                + "the same token — one player would be able to act as the other");
-            }
-            byPlayer.put(player, token);
-        });
-        if (byPlayer.isEmpty()) {
+        if (tokensByPlayer.isEmpty()) {
             throw new IllegalArgumentException("no seat tokens supplied");
         }
-        return new InjectedSeats(Collections.unmodifiableMap(byToken), Collections.unmodifiableMap(byPlayer));
-    }
-
-    @Override
-    public Optional<PlayerId> resolve(String token) {
-        if (token == null || token.isEmpty()) {
-            return Optional.empty();
-        }
-        return Optional.ofNullable(byToken.get(token));
-    }
-
-    @Override
-    public Map<PlayerId, String> tokensByPlayer() {
-        return byPlayer;
+        return new InjectedSeats(tokensByPlayer);
     }
 }

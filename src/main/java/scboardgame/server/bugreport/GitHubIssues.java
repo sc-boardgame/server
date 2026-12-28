@@ -30,4 +30,7 @@ public interface GitHubIssues {
      *         a stack trace.
      */
     CreatedIssue create(NewIssue issue);
+
+    /** Whether only the repository's members can read the issues. False if GitHub does not say so. */
+    boolean isPrivate();
 }
