@@ -45,9 +45,10 @@ import scboardgame.server.host.Subscriber;
  * forfeits. All clocks stand still during the vote.
  *
  * <p><b>Forfeits.</b> With or without a limit, the server makes the last decisions a player who gave
- * up still owes, and once only AIs are left it ends the game: they forfeit too, those behind first.
+ * up still owes, and once only AIs are left it ends the game: they forfeit too, those behind first. An
+ * AI that wants to give up before that needs its opponents' consent ({@link ForfeitOffers}).
  *
- * <p>The clocks are held in memory only: a restart of the server fills them and ends a vote. Every
+ * <p>The clocks are held in memory only: a restart of the server fills them and ends every vote. Every
  * move made here is an ordinary command, so a replay shows it like any other.
  */
 public final class GameClocks implements AutoCloseable {
@@ -90,6 +91,8 @@ public final class GameClocks implements AutoCloseable {
         private boolean seen;
         /** Voted out. The seat forfeits at the next tick. */
         private boolean votedOut;
+        /** An AI whose opponents let it give up. The seat forfeits at the next tick. */
+        private boolean released;
         private boolean replaced;
         private Optional<Offer> offer = Optional.empty();
         private By by = By.HUMAN;
@@ -148,6 +151,9 @@ public final class GameClocks implements AutoCloseable {
     private Optional<Seat> turnOf = Optional.empty();
     private Instant nextMove = Instant.MIN;
     private Vote vote;
+    private final ForfeitOffers offers = new ForfeitOffers();
+    /** Whether there is something to show in a game without limits, too. */
+    private boolean asked;
     private boolean changed;
 
     /**
@@ -227,6 +233,7 @@ public final class GameClocks implements AutoCloseable {
             return Optional.empty();
         }
         noticeOwners();
+        settleOffers();
         if (config.turnTimer().isPresent()) {
             readGame();
             runClocks(passed);
@@ -497,7 +504,62 @@ public final class GameClocks implements AutoCloseable {
     }
 
     private boolean hasToForfeit(Seat seat) {
-        return seat.votedOut && !isOut(seat.player);
+        return (seat.votedOut || seat.released) && !isOut(seat.player);
+    }
+
+    /**
+     * An AI wants to give up: its human opponents decide.
+     *
+     * @return false if this seat can't ask, or nobody can answer
+     */
+    public synchronized boolean askToForfeit(PlayerId player) {
+        if (timeUp || over || !mayAsk(player)) {
+            return false;
+        }
+        GameState state = host.currentState();
+        List<PlayerId> opponents = seats.keySet().stream()
+                .filter(other -> !VariantQuery.areTeammates(state, player, other)).filter(this::mayAnswer).toList();
+        if (!offers.ask(player, opponents, host.status().round())) {
+            return false;
+        }
+        asked = true;
+        publish();
+        return true;
+    }
+
+    /** @return false if {@code ai} doesn't ask this seat whether it may give up */
+    public synchronized boolean answerForfeit(PlayerId player, PlayerId ai, boolean accept) {
+        if (timeUp || over) {
+            return false;
+        }
+        // What is out of date must not be answered.
+        settleOffers();
+        if (!offers.answer(player, ai, accept)) {
+            return false;
+        }
+        settleOffers();
+        publish();
+        return true;
+    }
+
+    private void settleOffers() {
+        changed |= offers.tidy(host.status().round(), this::mayAsk, this::mayAnswer);
+        for (PlayerId leaving : offers.settle()) {
+            seats.get(leaving).released = true;
+            changed = true;
+        }
+    }
+
+    /** An AI without a teammate, whom it would leave alone. */
+    private boolean mayAsk(PlayerId player) {
+        GameState state = host.currentState();
+        Seat seat = seats.get(player);
+        return seat != null && by(seat) == By.AI && !isOut(player)
+                && seats.keySet().stream().noneMatch(other -> VariantQuery.areTeammates(state, player, other) && !isOut(other));
+    }
+
+    private boolean mayAnswer(PlayerId player) {
+        return by(seats.get(player)) == By.HUMAN && !isOut(player);
     }
 
     /** After a forfeit left only AIs: the one that is furthest behind, counting teams together. */
@@ -524,7 +586,7 @@ public final class GameClocks implements AutoCloseable {
         if (seat != null) {
             seat.seen = true;
         }
-        if (config.any()) {
+        if (config.any() || asked) {
             subscriber.show(snapshot());
         }
     }
@@ -630,7 +692,8 @@ public final class GameClocks implements AutoCloseable {
                                 ? Optional.of(notNegative(seat.left.minus(passed))) : Optional.empty(),
                         limit(seat), seat.extensions, seat.random && running, seat.strikes)).toList(),
                 Optional.ofNullable(vote).map(open -> new ClockSnapshot.Vote(open.about.player,
-                        notNegative(open.left.minus(passed)), List.copyOf(open.voters), List.copyOf(open.ballots.keySet()))));
+                        notNegative(open.left.minus(passed)), List.copyOf(open.voters), List.copyOf(open.ballots.keySet()))),
+                timeUp || over ? List.of() : offers.snapshot());
     }
 
     private static Duration notNegative(Duration duration) {
@@ -639,7 +702,7 @@ public final class GameClocks implements AutoCloseable {
 
     private void publish() {
         changed = false;
-        if (config.any()) {
+        if (config.any() || asked) {
             everyone.accept(snapshot());
         }
     }

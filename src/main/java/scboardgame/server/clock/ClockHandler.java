@@ -19,7 +19,8 @@ import scboardgame.server.http.BearerAuth;
 
 /**
  * {@code GET /api/clocks} reads the clocks, {@code POST /api/clocks/back} says that the player is
- * there, {@code POST /api/clocks/vote} votes on a seat whose player isn't. Changes also arrive on
+ * there, {@code POST /api/clocks/vote} votes on a seat whose player isn't. With {@code POST
+ * /api/clocks/forfeit} an AI asks to give up, and {@code POST /api/clocks/forfeit/vote} answers it. Changes also arrive on
  * {@code /api/events} as {@code event: clocks}. {@code GET /admin/seats} tells the manager which seats
  * need an AI, and whose API key was offered for it.
  */
@@ -42,6 +43,8 @@ public final class ClockHandler {
         routes.get("/api/clocks", this::read);
         routes.post("/api/clocks/back", this::back);
         routes.post("/api/clocks/vote", this::vote);
+        routes.post("/api/clocks/forfeit", this::askToForfeit);
+        routes.post("/api/clocks/forfeit/vote", this::answerForfeit);
         routes.get("/admin/seats", this::wanted);
     }
 
@@ -57,12 +60,7 @@ public final class ClockHandler {
 
     private void vote(Context ctx) {
         PlayerId seat = BearerAuth.requireSeat(ctx, seats);
-        JsonNode body;
-        try {
-            body = OutboundJson.mapper().readTree(ctx.body());
-        } catch (JsonProcessingException e) {
-            throw new DecodeError("the body is not JSON: " + e.getOriginalMessage());
-        }
+        JsonNode body = body(ctx);
         GameClocks.Choice choice = switch (body.path("choice").asText()) {
             case "AI" -> GameClocks.Choice.AI;
             case "REMOVE" -> GameClocks.Choice.REMOVE;
@@ -72,12 +70,39 @@ public final class ClockHandler {
         if (!key.isMissingNode() && !key.isNull() && !(key.isTextual() && PROVIDER.matcher(key.textValue()).matches())) {
             throw new DecodeError("key must be the name of a provider");
         }
-        if (clocks.vote(seat, choice, Optional.ofNullable(key.textValue()))) {
+        answer(ctx, clocks.vote(seat, choice, Optional.ofNullable(key.textValue())), "there is no vote for this seat");
+    }
+
+    private void askToForfeit(Context ctx) {
+        answer(ctx, clocks.askToForfeit(BearerAuth.requireSeat(ctx, seats)), "this seat can't ask to give up now");
+    }
+
+    private void answerForfeit(Context ctx) {
+        PlayerId seat = BearerAuth.requireSeat(ctx, seats);
+        JsonNode body = body(ctx);
+        JsonNode player = body.path("player");
+        JsonNode accept = body.path("accept");
+        if (!player.isTextual() || !accept.isBoolean()) {
+            throw new DecodeError("player must be a seat and accept true or false");
+        }
+        answer(ctx, clocks.answerForfeit(seat, new PlayerId(player.textValue()), accept.booleanValue()), "that seat doesn't ask this one");
+    }
+
+    private static JsonNode body(Context ctx) {
+        try {
+            return OutboundJson.mapper().readTree(ctx.body());
+        } catch (JsonProcessingException e) {
+            throw new DecodeError("the body is not JSON: " + e.getOriginalMessage());
+        }
+    }
+
+    private void answer(Context ctx, boolean done, String otherwise) {
+        if (done) {
             ctx.json(envelope(clocks.snapshot()));
         } else {
             ObjectNode refused = OutboundJson.mapper().createObjectNode();
             refused.put("apiVersion", OutboundJson.API_VERSION);
-            refused.put("error", "there is no vote for this seat");
+            refused.put("error", otherwise);
             ctx.status(409).json(refused);
         }
     }
@@ -133,6 +158,13 @@ public final class ClockHandler {
             leaders(node.putArray("voted"), vote.voted());
         } else {
             clocks.putNull("vote");
+        }
+        ArrayNode offers = clocks.putArray("forfeitOffers");
+        for (ClockSnapshot.ForfeitOffer offer : snapshot.forfeitOffers()) {
+            ObjectNode node = offers.addObject();
+            node.put("player", offer.ai().leader());
+            leaders(node.putArray("voters"), offer.voters());
+            leaders(node.putArray("voted"), offer.voted());
         }
         return body;
     }

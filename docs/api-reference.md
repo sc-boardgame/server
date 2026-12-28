@@ -135,6 +135,8 @@ A game can have a time limit (`SCBG_GAME_ENDS_AT`) and a turn timer (`SCBG_TURN_
 | `GET /api/clocks` | Bearer | – | `{"apiVersion":1,"clocks":<clocks>}` | `401` |
 | `POST /api/clocks/back` | Bearer | – | as above. Says that the player is there, like any accepted command | `401` |
 | `POST /api/clocks/vote` | Bearer | `{"choice":"AI"\|"REMOVE","key":"<provider>"}`; `key` is optional and names the provider whose saved API key the voter offers, never the key | as above | `400`; `401`; `409` no vote this seat may take part in |
+| `POST /api/clocks/forfeit` | Bearer | – | as above. An AI asks its opponents whether it may give up | `401`; `409` not an AI, no human opponent, a teammate still in the game, or asked in this round already |
+| `POST /api/clocks/forfeit/vote` | Bearer | `{"player":"<leader>","accept":<bool>}`: the AI, and whether it may give up | as above | `400`; `401`; `409` that seat doesn't ask this one |
 | `GET /admin/seats` | Admin | – | `{"apiVersion":1,"aiWanted":[{"player":"<leader>","offer":{"from":"<leader>","provider":"..."}\|null},...]}` | `401` |
 
 ```
@@ -142,7 +144,8 @@ A game can have a time limit (`SCBG_GAME_ENDS_AT`) and a turn timer (`SCBG_TURN_
  "turn":{"seconds":180,"maxExtensions":5,"everyTurns":3,"started":<bool>} | null,
  "seats":[{"player":"<leader>","by":"HUMAN|AI|AI_COMING|REMOVED|FORFEITED","leftMs":<long|null>,"limitMs":<long>,
            "extensions":<int>,"random":<bool>,"strikes":<int>},...],
- "vote":{"player":"<leader>","leftMs":<long>,"voters":[...],"voted":[...]} | null}
+ "vote":{"player":"<leader>","leftMs":<long>,"voters":[...],"voted":[...]} | null,
+ "forfeitOffers":[{"player":"<leader>","voters":[...],"voted":[...]},...]}
 ```
 
 - **Game timer.** When it ends, no command is taken any more, `phase` in `GET /api/status` is
@@ -159,7 +162,10 @@ A game can have a time limit (`SCBG_GAME_ENDS_AT`) and a turn timer (`SCBG_TURN_
   seat is `AI_COMING` until the manager gives it to an AI, and listed in `aiWanted`. If nobody can vote,
   the game waits for the player.
 - **AIs** have 5 minutes per move and no extensions, and are never voted on.
-- All of this is in memory only, so a restart fills the clocks and ends a vote. It also forgets which seats
+- **Forfeit offers.** An AI only gives up if more than half of its human opponents agree (`voters`); then the
+  server makes it forfeit. It plays on once that can't happen any more, also after a tie, and if the round
+  ends first. The game and its clocks go on meanwhile. Works in games without a timer too.
+- All of this is in memory only, so a restart fills the clocks and ends every vote. It also forgets which seats
   are AIs (`ai` in `GET /api/status`) until `PUT /admin/seats/{player}/token` says so again; the token may
   stay the same.
 
@@ -244,7 +250,7 @@ data: {"apiVersion":1,"clocks":<clocks>}
 
 ```
 
-Sent on connecting and after every change, only in games with a [timer](#clocks), without an `id:`. It is
+Sent on connecting and after every change, only in games with a [timer](#clocks) or once an AI asked to give up, without an `id:`. It is
 always the whole picture; count the times down until the next one.
 
 ### Keepalive comments

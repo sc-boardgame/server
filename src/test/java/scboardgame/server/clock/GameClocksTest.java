@@ -22,6 +22,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import scboardgame.server.clock.ClockSnapshot.By;
@@ -361,6 +362,112 @@ class GameClocksTest {
             table.pass(GameClocks.PACE);
             table.pass(GameClocks.PACE);
             assertTrue(table.host.currentState().forfeited().containsAll(List.of(ONE, TWO)));
+        }
+    }
+
+    private static final PlayerId FOUR = new PlayerId("player4");
+
+    private static List<ClockSnapshot.ForfeitOffer> offers(Table table) {
+        return table.clocks.snapshot().forfeitOffers();
+    }
+
+    @Test
+    void anAiGivesUpOnlyWithTheConsentOfItsOpponent() {
+        try (Table table = new Table(2, 11L, NO_LIMITS, false)) {
+            table.ais.add(TWO);
+            assertFalse(table.clocks.askToForfeit(ONE), "a person gives up without asking");
+            assertTrue(table.clocks.askToForfeit(TWO));
+            assertEquals(List.of(new ClockSnapshot.ForfeitOffer(TWO, List.of(ONE), List.of())), offers(table));
+            assertEquals(offers(table), table.published.getLast().forfeitOffers(), "shown in a game without limits, too");
+            table.pass(GameClocks.PACE);
+            assertFalse(table.over());
+            assertFalse(table.clocks.answerForfeit(TWO, TWO, true), "not its own voter");
+
+            assertTrue(table.clocks.answerForfeit(ONE, TWO, true));
+            table.pass(GameClocks.PACE);
+            assertTrue(table.over());
+            assertTrue(table.host.currentState().forfeited().contains(TWO));
+            assertEquals(List.of(), offers(table));
+            assertEquals(table.host.currentState(), replayed(table));
+        }
+    }
+
+    @Test
+    void anAiThatIsRefusedPlaysOnAndAsksNoMoreInThisRound() {
+        try (Table table = new Table(2, 11L, NO_LIMITS, false)) {
+            table.ais.add(TWO);
+            table.clocks.askToForfeit(TWO);
+            assertTrue(table.clocks.answerForfeit(ONE, TWO, false));
+            table.pass(GameClocks.PACE);
+            assertEquals(List.of(), offers(table));
+            assertTrue(table.host.currentState().forfeited().isEmpty());
+            assertFalse(table.clocks.askToForfeit(TWO));
+            assertFalse(table.clocks.answerForfeit(ONE, TWO, true), "the answer stands");
+            nextRound(table);
+            assertTrue(table.clocks.askToForfeit(TWO));
+        }
+    }
+
+    /** Three people against one AI, then two. */
+    @ParameterizedTest
+    @CsvSource({"3, yes, false", "3, yes no, false", "3, yes yes, true", "3, no yes yes, true", "3, no no, false",
+            "2, yes, false", "2, yes no, false", "2, no, false", "2, yes yes, true"})
+    void moreThanHalfOfTheOpponentsHaveToAgree(int people, String answers, boolean gone) {
+        try (Table table = new Table(people + 1, 11L, NO_LIMITS, false)) {
+            PlayerId ai = table.players.getLast();
+            table.ais.add(ai);
+            table.clocks.askToForfeit(ai);
+            String[] given = answers.split(" ");
+            for (int i = 0; i < given.length; i++) {
+                assertTrue(table.clocks.answerForfeit(table.players.get(i), ai, given[i].equals("yes")));
+            }
+            table.pass(GameClocks.PACE);
+            assertEquals(gone, table.host.currentState().forfeited().contains(ai));
+            assertFalse(table.over());
+        }
+    }
+
+    @Test
+    void anOfferNobodyAnswersEndsWithTheRound() {
+        try (Table table = new Table(3, 11L, NO_LIMITS, false)) {
+            table.ais.add(TWO);
+            table.clocks.askToForfeit(TWO);
+            table.clocks.answerForfeit(ONE, TWO, true);
+            nextRound(table);
+            table.pass(GameClocks.PACE);
+            assertEquals(List.of(), offers(table));
+            assertEquals(List.of(), table.published.getLast().forfeitOffers());
+            assertTrue(table.host.currentState().forfeited().isEmpty());
+        }
+    }
+
+    @Test
+    void onlyPeopleStillInTheGameAnswer() {
+        try (Table table = new Table(4, 11L, NO_LIMITS, false)) {
+            table.ais.addAll(List.of(TWO, THREE));
+            table.clocks.askToForfeit(TWO);
+            assertEquals(List.of(ONE, FOUR), offers(table).getFirst().voters());
+            assertFalse(table.clocks.answerForfeit(THREE, TWO, true));
+            table.clocks.answerForfeit(ONE, TWO, true);
+            assertEquals(1, offers(table).size(), "one of two is a tie");
+            forfeit(table, FOUR);
+            table.pass(GameClocks.PACE);
+            assertTrue(table.host.currentState().forfeited().contains(TWO), "one of one is enough");
+        }
+    }
+
+    @Test
+    void anAiDoesNotLeaveItsTeammateAlone() {
+        try (Table table = new Table(4, 11L, NO_LIMITS, false, Variant.TEAM_PLAY)) {
+            table.ais.add(TWO);
+            assertFalse(table.clocks.askToForfeit(TWO));
+        }
+    }
+
+    private static void nextRound(Table table) {
+        int round = table.host.status().round();
+        for (int i = 0; i < 5_000 && table.host.status().round() == round; i++) {
+            table.move(table.toMove().getFirst());
         }
     }
 
