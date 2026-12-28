@@ -143,6 +143,29 @@ class ClockEndpointTest {
                 as(Bootstrap.PLAYER_TWO, "/api/view").build(), HttpResponse.BodyHandlers.ofString()).statusCode());
     }
 
+    @Test
+    void anAiAsksToGiveUpAndItsOpponentAgrees() throws Exception {
+        start(Map.of());
+        assertEquals(409, post(Bootstrap.PLAYER_TWO, "/api/clocks/forfeit", "").statusCode(), "not known as an AI");
+        http.send(HttpRequest.newBuilder(uri("/admin/seats/player2/token"))
+                .header(AdminHandlers.ADMIN_TOKEN_HEADER, running.adminToken())
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"token\":\""
+                        + running.seats().tokensByPlayer().get(Bootstrap.PLAYER_TWO) + "\",\"ai\":true}")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> asked = post(Bootstrap.PLAYER_TWO, "/api/clocks/forfeit", "");
+        assertEquals(200, asked.statusCode(), asked.body());
+        assertEquals("[{\"player\":\"player2\",\"voters\":[\"player1\"],\"voted\":[]}]",
+                MAPPER.readTree(asked.body()).get("clocks").get("forfeitOffers").toString());
+
+        assertEquals(400, post(Bootstrap.PLAYER_ONE, "/api/clocks/forfeit/vote", "{\"player\":\"player2\"}").statusCode());
+        assertEquals(409, post(Bootstrap.PLAYER_ONE, "/api/clocks/forfeit/vote", "{\"player\":\"nobody\",\"accept\":true}").statusCode());
+        assertEquals(200, post(Bootstrap.PLAYER_ONE, "/api/clocks/forfeit/vote", "{\"player\":\"player2\",\"accept\":true}").statusCode());
+        for (int i = 0; i < 50 && !MAPPER.readTree(get("/api/status").body()).get("phase").textValue().equals("GAME_OVER"); i++) {
+            Thread.sleep(50);
+        }
+        assertEquals("[\"player2\"]", MAPPER.readTree(get("/api/status").body()).get("forfeited").toString());
+    }
+
     private String byOfPlayerTwo() throws Exception {
         HttpResponse<String> clocks = http.send(as(Bootstrap.PLAYER_ONE, "/api/clocks").build(), HttpResponse.BodyHandlers.ofString());
         return MAPPER.readTree(clocks.body()).get("clocks").get("seats").get(1).get("by").textValue();
