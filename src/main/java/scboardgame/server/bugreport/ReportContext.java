@@ -1,5 +1,6 @@
 package scboardgame.server.bugreport;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import engine.command.Command;
 import engine.event.Event;
 import engine.state.GameState;
@@ -126,7 +127,8 @@ public record ReportContext(
     private static String renderFullState(GameHost host) {
         GameState state = host.currentState();
         try {
-            return OutboundJson.encode(state).toString();
+            // The earlier positions kept for undoing are whole states, and the command log leads to them anyway.
+            return ((ObjectNode) OutboundJson.encode(state)).without("undoPoints").toString();
         } catch (RuntimeException e) {
             return "<the server could not serialize its own GameState: "
                     + e.getClass().getSimpleName() + ": " + e.getMessage()

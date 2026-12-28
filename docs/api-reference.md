@@ -521,6 +521,13 @@ rule}`, and `GameState.forfeited`; `EliminatedPlayerPiecesRemoved` gains `bases`
 keep watching. The server makes the decisions the seat still owes, and ends the game once only AIs are
 left: they forfeit too, those behind first.
 
+**Undo** (the option `UNDO` in the ruleset): new command `Undo {player}`, never listed in
+`GET /api/legal-commands`; `undoableMoves` in the view says how many moves the seat can take back. New events
+`UndoPointSet {player}`, `UndoPointsCleared {}` and `MoveUndone {player}`, new rejection `NothingToUndo
+{player, rule}`. After `MoveUndone` only the view says what the board looks like. See the engine's
+`docs/api-reference.md` §3.23. Undoing gives no time back, and answers `409` while the server makes random
+moves for the seat. Bug reports leave out `GameState.undoPoints`.
+
 **Eliminated players:** nobody waits for them any more. New events `RegroupingDecisionsDropped {player}`,
 and `LeadershipCardDecisionLapsed {player, card}` for a card choice the board no longer allows.
 >
