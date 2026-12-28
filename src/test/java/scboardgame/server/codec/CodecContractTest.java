@@ -136,8 +136,10 @@ class CodecContractTest {
      * <p>220 -&gt; 222 with forfeits: {@code PlayerForfeited}, {@code PlanningTurnsDropped}.
      *
      * <p>222 -&gt; 224: {@code RegroupingDecisionsDropped}, {@code LeadershipCardDecisionLapsed}.
+     *
+     * <p>224 -&gt; 227 with undo: {@code UndoPointSet}, {@code UndoPointsCleared}, {@code MoveUndone}.
      */
-    private static final int EVENT_SURFACE_COUNT = 224;
+    private static final int EVENT_SURFACE_COUNT = 227;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -191,8 +193,10 @@ class CodecContractTest {
      * <p>213 -&gt; 214 with Trump Card: {@code ForbiddenInScenario}.
      *
      * <p>214 -&gt; 215 with forfeits: {@code NotInTheGame}.
+     *
+     * <p>215 -&gt; 216 with undo: {@code NothingToUndo}.
      */
-    private static final int REJECTION_SURFACE_COUNT = 215;
+    private static final int REJECTION_SURFACE_COUNT = 216;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
@@ -223,7 +227,8 @@ class CodecContractTest {
         // 112 -> 114 with rulesEngine #72: ExecuteOrderRemovingToken, TakeOwedResourceTokens.
         // 114 -> 117 with the scenarios: PickUpScenarioItem, ChooseScenarioEventCards, RepairBunker.
         // 117 -> 118 with forfeits: Forfeit.
-        assertEquals(118, permitted.size(), "verified Command surface count drifted from 118");
+        // 118 -> 119 with undo: Undo.
+        assertEquals(119, permitted.size(), "verified Command surface count drifted from 119");
     }
 
     @Test

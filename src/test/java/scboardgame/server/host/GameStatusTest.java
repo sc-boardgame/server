@@ -304,6 +304,7 @@ class GameStatusTest {
                 base.conquestPointTokens(),
                 base.transportImmunity(),
                 base.scenarioItems(),
-                base.forfeited());
+                base.forfeited(),
+                base.undoPoints());
     }
 }

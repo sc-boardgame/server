@@ -16,6 +16,7 @@ import engine.state.Ruleset;
 import engine.state.Variant;
 import java.io.ByteArrayOutputStream;
 import java.util.List;
+import java.util.Random;
 import org.junit.jupiter.api.Test;
 import org.pcollections.HashTreePSet;
 import org.pcollections.TreePVector;
@@ -37,7 +38,35 @@ class RecordingTest {
     /** The whole promise: after every command, exactly what {@code GET /api/view} showed the seat. */
     @Test
     void everyStepIsTheViewTheSeatHadThen() throws Exception {
-        Journal journal = playedRound();
+        assertEveryStepIsRight(playedRound());
+    }
+
+    @Test
+    void movesThatWereUndoneAreShownAndTakenBack() throws Exception {
+        Journal.Seed seed = new Journal.Seed(
+                TreePVector.from(List.of(ONE, TWO)), new Ruleset(false, HashTreePSet.singleton(Variant.UNDO)), 42L);
+        InMemoryJournal journal = new InMemoryJournal(seed);
+        int undone = 0;
+        try (GameHost host = new GameHost(catalog, engine,
+                GameState.newGame(seed.players(), seed.ruleset(), seed.seed()), journal)) {
+            Random random = new Random(1);
+            for (int i = 0; undone < 10; i++) {
+                PlayerId seat = List.of(ONE, TWO).get(i % 2);
+                List<Command> offered = host.legalCommands(seat).stream()
+                        .filter(command -> !command.getClass().getSimpleName().startsWith("Destroy")).toList();
+                if (!offered.isEmpty()) {
+                    host.submit(seat, offered.get(random.nextInt(offered.size())));
+                }
+                if (host.viewFor(seat).undoableMoves() > 1) {
+                    host.submit(seat, new Command.Undo(seat));
+                    undone++;
+                }
+            }
+        }
+        assertEveryStepIsRight(journal);
+    }
+
+    private void assertEveryStepIsRight(Journal journal) throws Exception {
         for (PlayerId seat : List.of(ONE, TWO)) {
             JsonNode recording = record(journal, seat);
             assertEquals(seat.leader(), recording.get("player").asText());

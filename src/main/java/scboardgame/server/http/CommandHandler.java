@@ -46,7 +46,7 @@ import scboardgame.server.host.GameHostRegistry;
  * durability failure. All three must stay clearly distinct: telling a client its legal move was
  * illegal (422) when the real problem was the database is actively misleading, and telling it to
  * retry (503) when it has been fenced is an infinite loop. 409 also answers a command after the game's
- * time is up or from a seat the others voted out ({@link GameClocks#refusal}).
+ * time is up, from a seat the others voted out and the like ({@link GameClocks#refusal}).
  *
  * <p><b>S6:</b> resolves the live {@code (GameHost, Seats)} pair from {@link GameHostRegistry}
  * fresh on every request (one {@link GameHostRegistry#current()} read per request, so a request is
@@ -90,7 +90,7 @@ public final class CommandHandler {
             throw new ForbiddenException(
                     "seat token authorizes \"" + seat.leader() + "\" to act, not \"" + actor.leader() + "\"");
         }
-        Optional<String> refusal = clocks.refusal(seat);
+        Optional<String> refusal = clocks.refusal(seat, command);
         if (refusal.isPresent()) {
             respondNotTaken(ctx, 409, refusal.get(), false);
             return;

@@ -149,6 +149,8 @@ public final class GameClocks implements AutoCloseable {
     private long understood = -1;
     private Set<PlayerId> waitsFor = Set.of();
     private Optional<Seat> turnOf = Optional.empty();
+    /** Who took a move back and has made none since that is there to stay. */
+    private Optional<Seat> undoing = Optional.empty();
     private Instant nextMove = Instant.MIN;
     private Vote vote;
     private final ForfeitOffers offers = new ForfeitOffers();
@@ -337,7 +339,9 @@ public final class GameClocks implements AutoCloseable {
             for (Event event : entry.events()) {
                 turnEnded(event, actor);
             }
-            if (entry.events().stream().anyMatch(GameClocks::startsTurn)) {
+            noticeUndo(entry, actor);
+            // Nobody gets more time by going back and forth over the same step.
+            if (undoing.isEmpty() && entry.events().stream().anyMatch(GameClocks::startsTurn)) {
                 newTurn = true;
                 // Somebody quick had their turn since the last look.
                 seats.values().stream().filter(seat -> seat.random && actor.isPresent() && actor.get() != seat)
@@ -351,13 +355,22 @@ public final class GameClocks implements AutoCloseable {
             if (seat.random && !seat.toMove) {
                 endRandomMoves(seat);
             }
-            if (newTurn || (seat.toMove && !before && !execution)) {
+            boolean goesBack = undoing.filter(back -> back == seat).isPresent();
+            if (newTurn || (seat.toMove && !before && !execution && !goesBack)) {
                 refill(seat);
-            } else if (seat.toMove && !before) {
+            } else if (seat.toMove && !before && !goesBack) {
                 Duration least = FLOOR.compareTo(limit(seat)) < 0 ? FLOOR : limit(seat);
                 seat.left = seat.left.compareTo(least) < 0 ? least : seat.left;
             }
             changed |= before != seat.toMove || (newTurn && seat.toMove);
+        }
+    }
+
+    private void noticeUndo(Journal.Entry entry, Optional<Seat> actor) {
+        if (entry.command() instanceof Command.Undo) {
+            undoing = actor;
+        } else if (!undoing.equals(actor) || !(entry.events().getFirst() instanceof Event.UndoPointSet)) {
+            undoing = Optional.empty();
         }
     }
 
@@ -665,6 +678,14 @@ public final class GameClocks implements AutoCloseable {
             return Optional.of("The other players voted this seat out");
         }
         return forfeited(player) ? Optional.of("This seat has forfeited the game") : Optional.empty();
+    }
+
+    /** Why the holder of a seat's token may not make this move now, if so. */
+    public synchronized Optional<String> refusal(PlayerId player, Command command) {
+        Seat seat = seats.get(player);
+        // Otherwise a player without time left could hold up the game for good.
+        return command instanceof Command.Undo && seat != null && seat.random
+                ? Optional.of("Out of time: the server is moving for this seat") : refusal(player);
     }
 
     /** The seats an AI should take over, with the API key offered for it. */
