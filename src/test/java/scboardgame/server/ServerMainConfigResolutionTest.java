@@ -1,6 +1,7 @@
 package scboardgame.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -82,5 +83,13 @@ class ServerMainConfigResolutionTest {
         assertNotEquals(ServerMain.resolveAdminToken(null), ServerMain.resolveAdminToken(null),
                 "each call with no override must mint a fresh token — a repeated value here would "
                         + "mean SecureRandom was accidentally bypassed or a token cached across calls");
+    }
+
+    @Test
+    void anAdminTokenThatWasSetIsNotPrinted() {
+        assertFalse(ServerMain.adminTokenToPrint("a-manager-supplied-token", "a-manager-supplied-token")
+                .contains("a-manager-supplied-token"));
+        assertEquals("minted", ServerMain.adminTokenToPrint(null, "minted"));
+        assertEquals("minted", ServerMain.adminTokenToPrint(" ", "minted"));
     }
 }

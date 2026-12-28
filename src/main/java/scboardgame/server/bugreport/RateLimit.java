@@ -11,11 +11,9 @@ import java.util.function.LongSupplier;
  *
  * <h2>Why this endpoint needs one at all</h2>
  *
- * It is the only endpoint on this server that causes a write to a <em>third party's</em> system,
- * and — matching every other {@code /api} endpoint that carries no viewpoint — it requires no
- * token. Those two together are the whole argument: without a limit, one stuck client retry loop or
- * one hostile page fills somebody's issue tracker, and the account's GitHub rate limit gets spent by
- * whoever asks fastest.
+ * It is the only endpoint on this server that causes a write to a <em>third party's</em> system:
+ * without a limit, one stuck client retry loop or one hostile player fills somebody's issue tracker,
+ * and the account's GitHub rate limit gets spent by whoever asks fastest.
  *
  * <h2>The numbers</h2>
  *
@@ -25,10 +23,7 @@ import java.util.function.LongSupplier;
  * limits sit far above the first and far below the second, which is the only property that matters
  * — being exactly right is neither achievable nor necessary.
  *
- * <p>The <b>global</b> limit is the one doing the real work. Per-client is keyed on the peer
- * address, which behind a reverse proxy or a NAT collapses to a single key for every user, so it
- * degrades to "the whole deployment shares one bucket" rather than to "no limit at all". The global
- * cap makes that degradation harmless instead of load-bearing.
+ * <p>A client is a seat of the game.
  *
  * <h2>Attempts count, not successes</h2>
  *

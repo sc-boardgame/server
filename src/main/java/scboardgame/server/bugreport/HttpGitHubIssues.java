@@ -3,6 +3,7 @@ package scboardgame.server.bugreport;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -81,12 +82,8 @@ public final class HttpGitHubIssues implements GitHubIssues {
         payload.put("title", Redaction.redact(issue.title(), token));
         payload.put("body", Redaction.redact(issue.body(), token));
 
-        HttpRequest request = HttpRequest.newBuilder(destination.issuesUri())
-                .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", API_VERSION)
+        HttpRequest request = request(destination.issuesUri())
                 .header("Content-Type", "application/json; charset=utf-8")
-                .header("Authorization", "Bearer " + token)
-                .timeout(REQUEST_TIMEOUT)
                 .POST(HttpRequest.BodyPublishers.ofString(payload.toString(), StandardCharsets.UTF_8))
                 .build();
 
@@ -108,6 +105,29 @@ public final class HttpGitHubIssues implements GitHubIssues {
                     + " (HTTP " + response.statusCode() + "): " + snippet(response.body()), token, null);
         }
         return parse(response.body(), token);
+    }
+
+    @Override
+    public boolean isPrivate() {
+        try {
+            HttpResponse<String> response = client.send(request(destination.repositoryUri()).GET().build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return response.statusCode() == 200
+                    && OutboundJson.mapper().readTree(response.body()).path("private").asBoolean(false);
+        } catch (IOException e) {
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private HttpRequest.Builder request(URI uri) {
+        return HttpRequest.newBuilder(uri)
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", API_VERSION)
+                .header("Authorization", "Bearer " + destination.token())
+                .timeout(REQUEST_TIMEOUT);
     }
 
     /**

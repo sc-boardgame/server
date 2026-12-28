@@ -102,8 +102,15 @@ is *flat* (`apiVersion` at top level); the SSE frame nests `apiVersion`/`seq`/`e
 |---|---|---|---|
 | `POST /admin/bootstrap` | Admin | see below | `{"apiVersion":1,"gameId":"<uuid>","players":[...],"seats":[{"player":"<leader>","token":"<seatToken>"},...]}` |
 | `POST /admin/snapshot` | Admin | `{"file":"<path>"}` | `{"apiVersion":1,"watermark":<long>,"file":"<path>"}` |
+| `PUT /admin/seats/{player}/token` | Admin | `{"token":"<32 to 512 characters of URL-safe base64>","ai":<bool>}`; `ai` is optional | `204`, no body |
 | `GET /admin/replay` | Admin | — | `{"apiVersion":1,"format":1,"players":[...],"steps":<n>,"rounds":<n>,"winners":[...],"whole":<bool>}` |
 | `GET /admin/replay/{player}` | Admin | — | `{"apiVersion":1,"format":1,"player":"<player>","start":<PlayerView>,"steps":[{"seq","actor","events":[...],"delta"},...]}` |
+
+`PUT /admin/seats/{player}/token` is for a seat that somebody else takes over: the old token stops
+working at once and the seat's open event streams are closed. `ai` says whether an AI plays the seat
+from now on, `false` if left out. It answers `400` for an unknown seat, or a token that is malformed
+or another seat's. The caller must also change it where `SCBG_SEAT_TOKENS` comes from, or a restart
+brings the old token back.
 
 `GET /admin/replay/{player}` is the whole game so far as that seat saw it: its view before the first
 command, then per command the redacted events and how the view changed. A `delta` is `null`
@@ -117,6 +124,12 @@ game's later commands no longer fit today's rules; the recording then ends befor
 - **Resume:** `{"resumeJournalFile":"<path>"[,"resumeSnapshotFile":"<path>"]}` (players/ruleset/seed come from the journal header).
 
 A bad body, or a ruleset the engine cannot play with that many seats → `400`; a missing/invalid `X-Admin-Token` → `401` `{"apiVersion":1,"error":"missing or invalid X-Admin-Token"}`.
+
+### Request limit
+
+A seat may send 500 `/api/*` requests at once and 50 a second after that; beyond it every request
+answers `429` with `Retry-After: 1`. A seat may have 12 event streams open; a further one closes the
+oldest.
 
 ### Chat
 
@@ -138,7 +151,7 @@ arrive on the event stream ([§3](#3-the-sse-event-stream)).
 
 | Method & path | Auth | Request body | Success | Errors |
 |---|---|---|---|---|
-| `POST /api/bug-report` | public (a Bearer token, if sent, attributes the report to a seat) | `{"text":"<freetext>","client":{...},"eventLog":["line",...]}` | `201` `{"apiVersion":1,"url":"https://github.com/<owner>/<repo>/issues/<n>","number":<n>}` | `400` empty/over-long `text`, oversized body, malformed; `429` rate limited (carries `Retry-After`); `502` GitHub rejected/unreachable; `503` `{"apiVersion":1,"error":"bug reporting is not configured"}` |
+| `POST /api/bug-report` | Bearer | `{"text":"<freetext>","client":{...},"eventLog":["line",...]}` | `201` `{"apiVersion":1,"url":"https://github.com/<owner>/<repo>/issues/<n>","number":<n>}` | `400` empty/over-long `text`, oversized body, malformed; `401`; `429` rate limited (carries `Retry-After`); `502` GitHub rejected/unreachable; `503` `{"apiVersion":1,"error":"bug reporting is not configured"}` |
 
 See [§7 Bug reporting](#7-bug-reporting) for the field semantics, the size caps and what the
 resulting issue contains.
@@ -585,7 +598,8 @@ raw `Event` or raw `GameState` **to a seat**.
 
 ## 7. Bug reporting
 
-A player types what went wrong; the server files it as a GitHub issue with the whole game attached.
+A player types what went wrong; the server files it as a GitHub issue. The whole game is attached,
+unless that would give hidden cards away.
 
 ### Is it even on?
 
@@ -609,7 +623,7 @@ The two environment variables behind this are `SC_BUGREPORT_GITHUB_REPO` and
 ### Filing a report
 
 ```bash
-curl -s -X POST -H "Content-Type: application/json" \
+curl -s -X POST -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
   -d '{"text":"The board goes blank right after I press Execute.",
        "client":{"userAgent":"...","appVersion":"1.4.2","seat":"raynor","screen":"1920x1080"},
        "eventLog":["[12] OrderPlaced raynor","[13] OrderRevealed raynor"]}' \
@@ -623,10 +637,7 @@ curl -s -X POST -H "Content-Type: application/json" \
 | `client` | no | Free-form JSON (user agent, app version, seat, screen…). Reproduced in the issue, never interpreted, so a client can add a field without a server release. Clipped at 4 000 rendered characters, and the clip is stated. |
 | `eventLog` | no | Array of strings: the log lines the user actually saw. Labelled in the issue as the *client's* view. |
 
-**Auth is not required** — the same as `/api/status` and `/api/health`, and deliberately so: a bug
-report is most valuable exactly when things are broken enough that the seat token isn't working.
-Send `Authorization: Bearer <seatToken>` anyway if you have one and the issue is attributed to that
-seat; an unresolvable token is not an error, just an unattributed report.
+A report needs a seat of the game: without a valid Bearer token it is a `401`. The issue names the seat.
 
 ### Limits
 
@@ -634,25 +645,20 @@ seat; an unresolvable token is not an error, just an unattributed report.
 |---|---|---|
 | Request body | 128 KiB | `400` — checked against `Content-Length` *before* the body is read |
 | `text` | 8 000 characters | `400` |
-| Reports per client per 10 min | 5 | `429` + `Retry-After` |
+| Reports per seat per 10 min | 5 | `429` + `Retry-After` |
 | Reports per server per 10 min | 30 | `429` + `Retry-After` |
 
-The rate limit exists because this is the only endpoint that writes to a *third party's* system and
-requires no token. It is keyed on the peer address, which behind a proxy collapses to one bucket for
-everyone — which is why the global cap, not the per-client one, is the limit that actually holds.
+The rate limit exists because this is the only endpoint that writes to a *third party's* system.
 
 ### What the issue contains
 
-> **The issue carries the server's FULL, UNREDACTED game state** — every player's hand, the `Rng`,
-> the undrawn decks. That is deliberate (a report limited to the reporter's own redacted slice
-> usually cannot diagnose the bug it is about), and the issue body says so in its first line. It
-> means a report filed while a game is in progress spoils that game for anyone who can read the
-> tracker. Choosing where reports land is `SC_BUGREPORT_GITHUB_REPO`'s job, and the only place that
-> decision can be made.
+> **The issue carries the server's FULL, UNREDACTED game state** if the game is over, or if GitHub
+> says that the repository is private. Otherwise it only has the facts of point 2 without the seed,
+> the reported text and the client context: a player could read it while the game is still on.
 
 Title: `[bug report] <first line of the report, shortened>`. Body, in order:
 
-1. The unredacted-state warning above.
+1. A warning that it holds the unredacted state.
 2. A table of **server-authoritative** facts: `gameId`, reporter, timestamp, round/phase, current
    player, seats, ruleset, **RNG seed**, journal watermark and entry count, catalog `schemaVersion`,
    engine build and server build.

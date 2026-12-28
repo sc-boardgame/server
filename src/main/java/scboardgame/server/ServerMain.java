@@ -34,6 +34,7 @@ import scboardgame.server.host.Journal;
 import scboardgame.server.http.CommandHandler;
 import scboardgame.server.http.HttpErrorHandling;
 import scboardgame.server.http.ReadHandlers;
+import scboardgame.server.http.RequestLimit;
 import scboardgame.server.http.ViewHandler;
 import scboardgame.server.persistence.ArchivedGame;
 import scboardgame.server.persistence.BuildInfo;
@@ -140,7 +141,13 @@ public final class ServerMain {
         System.out.println("sc-board-game-server: listening on port " + running.port());
         System.out.println("game id: " + running.gameId());
         printSeatTokens(running);
-        System.out.println("admin token (" + AdminHandlers.ADMIN_TOKEN_HEADER + "): " + running.adminToken());
+        System.out.println("admin token (" + AdminHandlers.ADMIN_TOKEN_HEADER + "): "
+                + adminTokenToPrint(System.getenv(ADMIN_TOKEN_ENV), running.adminToken()));
+    }
+
+    /** A token the caller chose is not repeated: logs are kept, and it opens every seat. */
+    static String adminTokenToPrint(String configured, String token) {
+        return configured != null && !configured.isBlank() ? "set by " + ADMIN_TOKEN_ENV : token;
     }
 
     /**
@@ -454,15 +461,17 @@ public final class ServerMain {
         // Javalin 7's routing surface is `JavalinConfig.routes` (a `JavalinDefaultRoutingApi`),
         // reached only from inside `Javalin.create(config -> ...)` — not chained off the
         // `Javalin` instance itself as in the 5.x/6.x line.
+        SseChannel events = new SseChannel(host, seats, sseSubscriberCapacity);
         Javalin app = Javalin.create(config -> {
             configureCors(config, game);
+            new RequestLimit(seats, System::nanoTime).register(config.routes);
             new CommandHandler(registry).register(config.routes);
             new ReadHandlers(registry).register(config.routes);
             new ViewHandler(host, seats).register(config.routes);
-            new SseChannel(host, seats, sseSubscriberCapacity).register(config.routes);
+            events.register(config.routes);
             new ChatHandler(chat, seats).register(config.routes);
             AdminAuth auth = new AdminAuth(adminToken);
-            new AdminHandlers(registry, catalog, auth).register(config.routes);
+            new AdminHandlers(registry, catalog, auth, events::disconnect).register(config.routes);
             new ReplayHandlers(registry, catalog, auth, whole).register(config.routes);
             // Registry-resolved like the command/read handlers, so a report always describes the
             // game that is live right now rather than whichever one started the process.
