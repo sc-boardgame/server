@@ -172,6 +172,9 @@ Worth knowing before you reach for it:
   injects seat tokens instead of minting them, which is what lets a player's token survive a
   container restart. `SCBG_CORS_ALLOWED_ORIGINS` turns on CORS for `/api/*` only. With none of them
   set, everything behaves exactly as it always has.
+- **Games can have timers.** `SCBG_GAME_ENDS_AT` (an ISO time) stops the game,
+  `SCBG_TURN_TIMER='{"seconds":180,"extensions":{"start":2,"max":5,"everyTurns":3}}'` limits the turns. See
+  [`docs/api-reference.md`](docs/api-reference.md#clocks).
 - **A stored game can be read again.** `SCBG_REPLAY_ONLY=true` with `SCBG_GAME_ID` and the database
   settings starts a server that only answers `GET /admin/replay` for that game.
 - **Bug reporting is opt-in.** `SC_BUGREPORT_GITHUB_REPO` (`owner/repo` or the full GitHub URL) and

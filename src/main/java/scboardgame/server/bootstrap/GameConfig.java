@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
+import scboardgame.server.clock.ClockConfig;
 import scboardgame.server.codec.DecodeError;
 import scboardgame.server.codec.OutboundJson;
 import scboardgame.server.codec.RulesetCodec;
@@ -50,7 +51,8 @@ public record GameConfig(
         OptionalLong seed,
         Optional<Map<PlayerId, String>> seatTokens,
         List<String> corsAllowedOrigins,
-        boolean replayOnly) {
+        boolean replayOnly,
+        ClockConfig clocks) {
 
     /** Comma-separated engine {@code PlayerId}s, in seat order — e.g. {@code player1,player2}. */
     public static final String PLAYERS = "SCBG_PLAYERS";
@@ -117,7 +119,8 @@ public record GameConfig(
         seatTokens.ifPresent(tokens -> requireRosterMatch(players.orElseThrow(), tokens));
 
         boolean replayOnly = value(env, REPLAY_ONLY).map(Boolean::parseBoolean).orElse(false);
-        return new GameConfig(players, ruleset, seed, seatTokens, origins, replayOnly);
+        return new GameConfig(players, ruleset, seed, seatTokens, origins, replayOnly,
+                replayOnly ? ClockConfig.NONE : ClockConfig.fromMap(env));
     }
 
     /**
@@ -135,6 +138,7 @@ public record GameConfig(
                         .orElse("<minted>")
                 + ", corsAllowedOrigins=" + corsAllowedOrigins
                 + ", replayOnly=" + replayOnly
+                + ", clocks=" + clocks
                 + "]";
     }
 

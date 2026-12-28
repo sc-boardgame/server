@@ -9,6 +9,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import scboardgame.server.chat.ChatMessage;
+import scboardgame.server.clock.ClockSnapshot;
 
 /**
  * A per-connection observe sink (architecture.md §2.1, §5.2): the viewer {@link PlayerId} whose
@@ -35,7 +36,7 @@ import scboardgame.server.chat.ChatMessage;
 public final class Subscriber {
 
     /** What a subscriber is handed, in the order it happened. */
-    public sealed interface Item permits Delivery, Said {
+    public sealed interface Item permits Delivery, Said, Clocks {
     }
 
     /** One delivered batch element: the global {@code seq} it was assigned, and its redaction for this subscriber. */
@@ -44,6 +45,10 @@ public final class Subscriber {
 
     /** Something said in the chat, which has no {@code seq}: it is no part of the game. */
     public record Said(ChatMessage message) implements Item {
+    }
+
+    /** The game's clocks after a change. Only the latest ones count. */
+    public record Clocks(ClockSnapshot snapshot) implements Item {
     }
 
     private static final int DEFAULT_CAPACITY = 4096;
@@ -90,7 +95,16 @@ public final class Subscriber {
 
     /** Enqueues a chat message, under the same overflow rule as {@link #deliver}. */
     void hear(ChatMessage message) {
-        if (!queue.offer(new Said(message))) {
+        offer(new Said(message));
+    }
+
+    /** Enqueues the clocks, under the same overflow rule as {@link #deliver}. */
+    public void show(ClockSnapshot snapshot) {
+        offer(new Clocks(snapshot));
+    }
+
+    private void offer(Item item) {
+        if (!queue.offer(item)) {
             overflowed.set(true);
         }
     }
@@ -127,7 +141,7 @@ public final class Subscriber {
         return queue.poll(timeout, unit);
     }
 
-    /** Drains every currently-queued game delivery, in order, without blocking; chat messages are dropped. */
+    /** Drains every currently-queued game delivery, in order, without blocking; anything else is dropped. */
     public List<Delivery> drain() {
         List<Item> drained = new ArrayList<>();
         queue.drainTo(drained);

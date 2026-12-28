@@ -27,6 +27,8 @@ import scboardgame.server.bugreport.BugReportConfig;
 import scboardgame.server.bugreport.BugReportHandler;
 import scboardgame.server.chat.ChatHandler;
 import scboardgame.server.chat.ChatRoom;
+import scboardgame.server.clock.ClockHandler;
+import scboardgame.server.clock.GameClocks;
 import scboardgame.server.host.GameHost;
 import scboardgame.server.host.GameHostRegistry;
 import scboardgame.server.host.InMemoryJournal;
@@ -179,7 +181,7 @@ public final class ServerMain {
      *                 MEMORY}/{@code FILE} mode — where no pool was ever opened. Held only so
      *                 {@link #stop()} can close it; nothing else should reach for it.
      */
-    public record Running(Javalin app, GameHostRegistry registry, String adminToken, Database database,
+    public record Running(Javalin app, GameHostRegistry registry, GameClocks clocks, String adminToken, Database database,
                           boolean seatTokensInjected) {
 
         /** The actual bound port — meaningful even when {@code start} was called with {@code 0}. */
@@ -219,6 +221,7 @@ public final class ServerMain {
          */
         public void stop() {
             app.stop();
+            clocks.close();
             registry.current().host().close();
             if (database != null) {
                 database.close();
@@ -457,20 +460,23 @@ public final class ServerMain {
                 new GameHostRegistry.Session(host, seats, players, ruleset, gameId));
         String adminToken = resolveAdminToken(System.getenv(ADMIN_TOKEN_ENV));
         ChatRoom chat = new ChatRoom(Clock.systemUTC(), host::say);
+        GameClocks clocks = new GameClocks(host, players, game.clocks(), seats::isAi, new SecureRandom(),
+                Clock.systemUTC(), host::show);
 
         // Javalin 7's routing surface is `JavalinConfig.routes` (a `JavalinDefaultRoutingApi`),
         // reached only from inside `Javalin.create(config -> ...)` — not chained off the
         // `Javalin` instance itself as in the 5.x/6.x line.
-        SseChannel events = new SseChannel(host, seats, sseSubscriberCapacity);
+        SseChannel events = new SseChannel(host, seats, sseSubscriberCapacity).greeting(clocks::greet);
         Javalin app = Javalin.create(config -> {
             configureCors(config, game);
             new RequestLimit(seats, System::nanoTime).register(config.routes);
-            new CommandHandler(registry).register(config.routes);
-            new ReadHandlers(registry).register(config.routes);
+            new CommandHandler(registry, clocks).register(config.routes);
+            new ReadHandlers(registry, clocks).register(config.routes);
             new ViewHandler(host, seats).register(config.routes);
             events.register(config.routes);
             new ChatHandler(chat, seats).register(config.routes);
             AdminAuth auth = new AdminAuth(adminToken);
+            new ClockHandler(clocks, seats, auth).register(config.routes);
             new AdminHandlers(registry, catalog, auth, events::disconnect).register(config.routes);
             new ReplayHandlers(registry, catalog, auth, whole).register(config.routes);
             // Registry-resolved like the command/read handlers, so a report always describes the
@@ -479,8 +485,9 @@ public final class ServerMain {
             HttpErrorHandling.register(config.routes);
         });
         app.start(port);
+        clocks.start();
 
-        return new Running(app, registry, adminToken, db, injected);
+        return new Running(app, registry, clocks, adminToken, db, injected);
     }
 
     /**
