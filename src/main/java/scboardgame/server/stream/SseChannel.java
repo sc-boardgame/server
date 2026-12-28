@@ -9,8 +9,10 @@ import io.javalin.http.sse.SseClient;
 import io.javalin.router.JavalinDefaultRoutingApi;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import scboardgame.server.auth.Seats;
 import scboardgame.server.chat.ChatHandler;
+import scboardgame.server.clock.ClockHandler;
 import scboardgame.server.codec.OutboundJson;
 import scboardgame.server.host.GameHost;
 import scboardgame.server.host.Journal;
@@ -146,6 +148,9 @@ public final class SseChannel {
     /** The SSE {@code event:} name of a chat message. */
     public static final String CHAT_EVENT = "chat";
 
+    /** The SSE {@code event:} name of the game's clocks. */
+    public static final String CLOCKS_EVENT = "clocks";
+
     /**
      * How long the drain loop waits for a delivery before writing a keepalive comment instead (see
      * this class's own keepalive note). Comfortably under the shortest idle timeout anything in the
@@ -176,6 +181,8 @@ public final class SseChannel {
     private final String path;
     private final int retentionWindow;
     private final long keepAliveMillis;
+    private Consumer<Subscriber> greeting = _ -> {
+    };
 
     public SseChannel(GameHost host, Seats seats) {
         this(host, seats, DEFAULT_SUBSCRIBER_CAPACITY);
@@ -232,6 +239,12 @@ public final class SseChannel {
         this.keepAliveMillis = keepAliveMillis;
     }
 
+    /** Has {@code greeting} called with every new connection, before anything else is sent on it. */
+    public SseChannel greeting(Consumer<Subscriber> greeting) {
+        this.greeting = greeting;
+        return this;
+    }
+
     /**
      * Registers the {@code before} auth filter and the SSE route itself on {@code routes}.
      *
@@ -273,6 +286,7 @@ public final class SseChannel {
         PlayerId seat = BearerAuth.requireSeat(client.ctx(), seats);
         Subscriber subscriber = new Subscriber(seat, subscriberCapacity);
         host.subscribe(subscriber);
+        greeting.accept(subscriber);
 
         Thread worker = Thread.currentThread();
         client.onClose(() -> {
@@ -404,6 +418,8 @@ public final class SseChannel {
                         client.sendData(data, String.valueOf(delivery.seq()));
                     }
                 }
+                case Subscriber.Clocks clocks ->
+                        client.sendEvent(CLOCKS_EVENT, ClockHandler.envelope(clocks.snapshot()).toString());
                 // Without an id: a reconnect resumes the game's events, and the chat with GET /api/chat.
                 case Subscriber.Said said -> client.sendEvent(CHAT_EVENT, ChatHandler.envelope(said.message()).toString());
             }

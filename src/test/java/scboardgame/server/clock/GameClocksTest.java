@@ -1,0 +1,241 @@
+package scboardgame.server.clock;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import engine.EngineImpl;
+import engine.ReduceResult;
+import engine.catalog.CatalogFixtures;
+import engine.state.GameState;
+import engine.state.PlayerId;
+import engine.state.Variant;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import scboardgame.server.clock.ClockSnapshot.By;
+import scboardgame.server.clock.GameClocks.Choice;
+import scboardgame.server.host.Journal;
+
+class GameClocksTest {
+
+    private static final PlayerId ONE = new PlayerId("player1");
+    private static final PlayerId TWO = new PlayerId("player2");
+    private static final PlayerId THREE = new PlayerId("player3");
+    private static final Duration SECOND = Duration.ofSeconds(1);
+
+    @Test
+    void theGameTimerStopsTheGame() {
+        ClockConfig config = new ClockConfig(Optional.of(Table.START.plus(Duration.ofHours(12))), Optional.empty());
+        try (Table table = new Table(2, 1L, config, false)) {
+            table.pass(Duration.ofHours(12).minus(SECOND));
+            assertEquals(Optional.of(SECOND), table.clocks.snapshot().gameLeft());
+            assertEquals(Optional.empty(), table.clocks.refusal(ONE));
+            assertEquals(List.of(), table.published);
+
+            table.pass(SECOND);
+            assertTrue(table.published.getLast().timeUp());
+            assertTrue(table.clocks.timeUp());
+            assertTrue(table.clocks.refusal(ONE).isPresent());
+            assertFalse(table.over(), "nobody wins by the clock");
+        }
+    }
+
+    @Test
+    void clocksStartWhenEverybodyIsThereOrHadTheTimeToCome() {
+        ClockConfig config = new ClockConfig(Optional.empty(), Optional.of(Table.TIMER));
+        try (Table table = new Table(2, 1L, config, false)) {
+            table.pass(Duration.ofHours(1));
+            table.clocks.greet(new scboardgame.server.host.Subscriber(ONE));
+            table.pass(GameClocks.GATHERING);
+            assertFalse(table.clocks.snapshot().started());
+            table.pass(SECOND);
+            assertTrue(table.clocks.snapshot().started());
+        }
+        try (Table table = Table.seated(2)) {
+            assertTrue(table.clocks.snapshot().started());
+        }
+    }
+
+    @Test
+    void anExtensionRefillsTheClockThenTheServerMovesUntilItIsSomebodyElsesTurn() {
+        try (Table table = Table.seated(2)) {
+            PlayerId late = table.toMove().getFirst();
+            assertEquals(Optional.of(Table.LIMIT), table.seat(late).left());
+
+            table.pass(Table.LIMIT);
+            assertEquals(0, table.seat(late).extensions());
+            assertEquals(Optional.of(Table.LIMIT), table.seat(late).left());
+            assertEquals(0, table.host.watermark());
+
+            table.pass(Table.LIMIT);
+            assertTrue(table.host.watermark() > 0, "a random move");
+            for (int i = 0; i < 500 && table.toMove().contains(late); i++) {
+                table.pass(GameClocks.PACE);
+            }
+            table.pass(Duration.ZERO);
+            assertEquals(1, table.seat(late).strikes());
+            assertFalse(table.seat(late).random());
+
+            table.until(late);
+            table.move(late);
+            assertEquals(0, table.seat(late).strikes());
+        }
+    }
+
+    @Test
+    void completedTurnsEarnExtensionsUpToTheMost() {
+        try (Table table = Table.seated(2)) {
+            for (int i = 0; i < 3_000 && !table.over(); i++) {
+                table.move(table.toMove().getFirst());
+            }
+            table.players.forEach(player -> assertEquals(3, table.seat(player).extensions()));
+        }
+    }
+
+    @Test
+    void theOthersVoteWhileAllClocksStandStill() {
+        try (Table table = Table.seated(3)) {
+            table.untilVoteAbout(TWO);
+            ClockSnapshot.Vote vote = table.clocks.snapshot().vote().orElseThrow();
+            assertEquals(TWO, vote.about());
+            assertEquals(List.of(ONE, THREE), vote.voters());
+            assertTrue(table.clocks.snapshot().seats().stream().allMatch(seat -> seat.left().isEmpty()));
+
+            assertFalse(table.clocks.vote(TWO, Choice.AI, Optional.empty()), "not about oneself");
+            assertTrue(table.clocks.vote(ONE, Choice.AI, Optional.of("anthropic")));
+            assertEquals(List.of(ONE), table.clocks.snapshot().vote().orElseThrow().voted());
+            assertTrue(table.clocks.vote(THREE, Choice.REMOVE, Optional.empty()));
+
+            assertEquals(Optional.empty(), table.clocks.snapshot().vote());
+            assertEquals(By.AI_COMING, table.seat(TWO).by(), "a tie is no majority for removing somebody");
+            assertEquals(Map.of(TWO, Optional.of(new GameClocks.Offer(ONE, "anthropic"))), table.clocks.aiWanted());
+            assertTrue(table.clocks.refusal(TWO).isPresent());
+
+            table.ais.add(TWO);
+            table.pass(SECOND);
+            assertEquals(By.AI, table.published.getLast().seats().get(1).by());
+            assertEquals(Map.of(), table.clocks.aiWanted());
+            assertEquals(Optional.empty(), table.clocks.refusal(TWO));
+        }
+    }
+
+    @Test
+    void withoutVotesAnAiTakesTheSeat() {
+        try (Table table = Table.seated(3)) {
+            table.untilVoteAbout(ONE);
+            table.pass(GameClocks.VOTE);
+            assertEquals(Map.of(ONE, Optional.empty()), table.clocks.aiWanted());
+        }
+    }
+
+    @Test
+    void thePlayerWhoComesBackEndsTheVote() {
+        try (Table table = Table.seated(3)) {
+            table.untilVoteAbout(THREE);
+            table.clocks.present(THREE);
+            assertEquals(Optional.empty(), table.published.getLast().vote());
+            assertEquals(0, table.seat(THREE).strikes());
+            assertEquals(By.HUMAN, table.seat(THREE).by());
+        }
+    }
+
+    @Test
+    void amongAisTheGameWaitsForItsOnlyPlayer() {
+        try (Table table = Table.seated(2)) {
+            table.ais.add(TWO);
+            for (int i = 0; i < 20_000 && table.seat(ONE).strikes() < GameClocks.STRIKES; i++) {
+                if (table.toMove().contains(TWO)) {
+                    table.move(TWO);
+                } else {
+                    table.pass(table.seat(ONE).random() ? GameClocks.PACE : Table.LIMIT);
+                }
+            }
+            table.until(ONE);
+            long before = table.host.watermark();
+            table.pass(Duration.ofHours(5));
+            table.pass(Duration.ofHours(5));
+            assertEquals(before, table.host.watermark());
+            assertEquals(Optional.empty(), table.clocks.snapshot().vote());
+
+            table.clocks.present(ONE);
+            assertEquals(Optional.of(Table.LIMIT), table.seat(ONE).left());
+        }
+    }
+
+    @Test
+    void anAiThatHangsIsMovedForButNeverVotedOn() {
+        try (Table table = Table.seated(2)) {
+            table.ais.add(TWO);
+            table.pass(Duration.ZERO);
+            table.until(TWO);
+            long before = table.host.watermark();
+            table.pass(GameClocks.AI_LIMIT.minus(SECOND));
+            assertEquals(before, table.host.watermark());
+            table.pass(SECOND);
+            assertTrue(table.host.watermark() > before);
+            table.pass(GameClocks.PACE);
+            assertEquals(0, table.seat(TWO).strikes());
+        }
+    }
+
+    static Stream<Arguments> games() {
+        return Stream.of(
+                Arguments.of(2, false, new Variant[0]),
+                Arguments.of(4, false, new Variant[0]),
+                Arguments.of(3, true, new Variant[0]),
+                Arguments.of(5, true, new Variant[0]),
+                Arguments.of(4, true, new Variant[] {Variant.TEAM_PLAY}),
+                Arguments.of(3, true, new Variant[] {Variant.SURVIVAL}),
+                Arguments.of(4, true, new Variant[] {Variant.QUEST_FOR_URAJ_AND_KHALIS}),
+                Arguments.of(3, true, new Variant[] {Variant.EYE_OF_THE_STORM}),
+                Arguments.of(2, true, new Variant[] {Variant.DESPERATE_ALLIANCE}),
+                Arguments.of(3, true, new Variant[] {Variant.TRUMP_CARD}));
+    }
+
+    /** Each seat in turn: the player leaves at the start, is voted out, and the others play on. */
+    @ParameterizedTest
+    @MethodSource("games")
+    void aRemovedPlayerIsEliminatedAndTheGameGoesOnAndReplays(int players, boolean broodWar, Variant[] variants) {
+        for (int leaver = 0; leaver < players; leaver++) {
+            ClockConfig config = new ClockConfig(Optional.empty(), Optional.of(Table.TIMER));
+            try (Table table = new Table(players, 100L + leaver, config, broodWar, variants)) {
+                table.sitDown();
+                PlayerId gone = table.players.get(leaver);
+                table.untilVoteAbout(gone);
+                table.players.forEach(player -> table.clocks.vote(player, Choice.REMOVE, Optional.empty()));
+                assertEquals(By.REMOVED, table.seat(gone).by());
+
+                int round = table.host.status().round();
+                for (int i = 0; !table.over() && table.host.status().round() < round + 4; i++) {
+                    assertTrue(i < 5_000, () -> "stuck at " + table.host.status() + ": " + table.players.stream()
+                            .map(player -> table.host.legalCommands(player).stream().limit(3).toList()).toList());
+                    Optional<PlayerId> present = table.toMove().stream().filter(player -> !player.equals(gone)).findFirst();
+                    if (present.isPresent()) {
+                        table.move(present.get());
+                    } else {
+                        table.pass(GameClocks.PACE);
+                    }
+                }
+                assertTrue(table.over() || table.host.currentState().players().get(gone).eliminated(),
+                        gone + " still plays at " + table.host.status());
+                assertEquals(table.host.currentState(), replayed(table));
+            }
+        }
+    }
+
+    private static GameState replayed(Table table) {
+        EngineImpl engine = new EngineImpl(CatalogFixtures.m1Stub());
+        GameState state = GameState.newGame(table.seed.players(), table.seed.ruleset(), table.seed.seed());
+        for (Journal.Entry entry : table.host.journal().entriesFrom(0)) {
+            state = ((ReduceResult.Reduced) engine.reduce(state, entry.command())).state();
+        }
+        return state;
+    }
+}

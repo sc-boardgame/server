@@ -8,7 +8,9 @@ import engine.view.RedactedEvent;
 import io.javalin.http.Context;
 import io.javalin.router.JavalinDefaultRoutingApi;
 import java.util.List;
+import java.util.Optional;
 import scboardgame.server.auth.CommandActor;
+import scboardgame.server.clock.GameClocks;
 import scboardgame.server.codec.CommandCodec;
 import scboardgame.server.codec.OutboundJson;
 import scboardgame.server.host.GameHost;
@@ -43,7 +45,8 @@ import scboardgame.server.host.GameHostRegistry;
  * ownership of this game and no retry against this process can ever succeed. 503 is the transient
  * durability failure. All three must stay clearly distinct: telling a client its legal move was
  * illegal (422) when the real problem was the database is actively misleading, and telling it to
- * retry (503) when it has been fenced is an infinite loop.
+ * retry (503) when it has been fenced is an infinite loop. 409 also answers a command after the game's
+ * time is up or from a seat the others voted out ({@link GameClocks#refusal}).
  *
  * <p><b>S6:</b> resolves the live {@code (GameHost, Seats)} pair from {@link GameHostRegistry}
  * fresh on every request (one {@link GameHostRegistry#current()} read per request, so a request is
@@ -61,9 +64,11 @@ public final class CommandHandler {
     private static final int RETRY_AFTER_SECONDS = 2;
 
     private final GameHostRegistry registry;
+    private final GameClocks clocks;
 
-    public CommandHandler(GameHostRegistry registry) {
+    public CommandHandler(GameHostRegistry registry, GameClocks clocks) {
         this.registry = registry;
+        this.clocks = clocks;
     }
 
     /**
@@ -85,8 +90,16 @@ public final class CommandHandler {
             throw new ForbiddenException(
                     "seat token authorizes \"" + seat.leader() + "\" to act, not \"" + actor.leader() + "\"");
         }
+        Optional<String> refusal = clocks.refusal(seat);
+        if (refusal.isPresent()) {
+            respondNotTaken(ctx, 409, refusal.get(), false);
+            return;
+        }
         switch (session.host().submit(seat, command)) {
-            case GameHost.Accepted accepted -> ctx.status(200).json(acceptedBody(accepted));
+            case GameHost.Accepted accepted -> {
+                clocks.present(seat);
+                ctx.status(200).json(acceptedBody(accepted));
+            }
             case GameHost.Refused refused -> ctx.status(422).json(OutboundJson.rejectionEnvelope(refused.rejection()));
             case GameHost.Unavailable unavailable -> respondUnavailable(ctx, unavailable);
         }
@@ -107,16 +120,18 @@ public final class CommandHandler {
      * </ul>
      */
     private static void respondUnavailable(Context ctx, GameHost.Unavailable unavailable) {
+        if (!unavailable.fenced()) {
+            ctx.header("Retry-After", String.valueOf(RETRY_AFTER_SECONDS));
+        }
+        respondNotTaken(ctx, unavailable.fenced() ? 409 : 503, unavailable.reason(), !unavailable.fenced());
+    }
+
+    private static void respondNotTaken(Context ctx, int status, String reason, boolean retryable) {
         ObjectNode body = OutboundJson.mapper().createObjectNode();
         body.put("apiVersion", OutboundJson.API_VERSION);
-        body.put("error", unavailable.reason());
-        body.put("retryable", !unavailable.fenced());
-        if (unavailable.fenced()) {
-            ctx.status(409).json(body);
-        } else {
-            ctx.header("Retry-After", String.valueOf(RETRY_AFTER_SECONDS));
-            ctx.status(503).json(body);
-        }
+        body.put("error", reason);
+        body.put("retryable", retryable);
+        ctx.status(status).json(body);
     }
 
     private static ObjectNode acceptedBody(GameHost.Accepted accepted) {

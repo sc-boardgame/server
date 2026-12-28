@@ -25,6 +25,7 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import scboardgame.server.chat.ChatMessage;
+import scboardgame.server.clock.ClockSnapshot;
 
 /**
  * The single stateful object (architecture.md §2.1): owns the one authoritative {@code
@@ -185,6 +186,11 @@ public final class GameHost implements AutoCloseable {
     /** Hands a chat message to every subscriber. It touches neither the state nor the journal. */
     public void say(ChatMessage message) {
         subscribers.forEach(subscriber -> subscriber.hear(message));
+    }
+
+    /** Hands the game's clocks to every subscriber. They are no part of the game either. */
+    public void show(ClockSnapshot clocks) {
+        subscribers.forEach(subscriber -> subscriber.show(clocks));
     }
 
     /**

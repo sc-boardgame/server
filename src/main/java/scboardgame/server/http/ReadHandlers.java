@@ -8,6 +8,7 @@ import io.javalin.http.Context;
 import io.javalin.router.JavalinDefaultRoutingApi;
 import java.util.List;
 import java.util.Optional;
+import scboardgame.server.clock.GameClocks;
 import scboardgame.server.codec.CatalogJson;
 import scboardgame.server.codec.CommandCodec;
 import scboardgame.server.codec.OutboundJson;
@@ -37,10 +38,12 @@ import scboardgame.server.host.GameStatus;
 public final class ReadHandlers {
 
     private final GameHostRegistry registry;
+    private final GameClocks clocks;
     private final String catalogJson;
 
-    public ReadHandlers(GameHostRegistry registry) {
+    public ReadHandlers(GameHostRegistry registry, GameClocks clocks) {
         this.registry = registry;
+        this.clocks = clocks;
         // The catalog is fixed for the process's life (immutable/cacheable, architecture.md §8) —
         // computed once here rather than re-exported on every request.
         this.catalogJson = CatalogJson.toJson(registry.current().host().catalog());
@@ -77,15 +80,20 @@ public final class ReadHandlers {
     /**
      * {@code {"apiVersion":1,"round":<int>,"phase":"<SETUP|PLANNING|EXECUTION|REGROUPING|
      * GAME_OVER>","currentPlayer":<leader-string-or-null>}} — public, no viewpoint, derived purely
-     * from {@code flow.stack()} (architecture.md §8).
+     * from {@code flow.stack()} (architecture.md §8). A game whose time is up is over too. {@code
+     * aiWanted} lists the seats the players voted to give to an AI.
      */
     private void status(Context ctx) {
         GameStatus status = registry.current().host().status();
         ObjectNode body = OutboundJson.mapper().createObjectNode();
         body.put("apiVersion", OutboundJson.API_VERSION);
         body.put("round", status.round());
-        body.put("phase", status.phase().name());
-        Optional<PlayerId> currentPlayer = status.currentPlayer();
+        boolean timeUp = clocks.timeUp();
+        body.put("phase", (timeUp ? GameStatus.Phase.GAME_OVER : status.phase()).name());
+        body.put("timeUp", timeUp);
+        ArrayNode aiWanted = body.putArray("aiWanted");
+        clocks.aiWanted().keySet().forEach(player -> aiWanted.add(player.leader()));
+        Optional<PlayerId> currentPlayer = timeUp ? Optional.empty() : status.currentPlayer();
         if (currentPlayer.isPresent()) {
             body.put("currentPlayer", currentPlayer.get().leader());
         } else {

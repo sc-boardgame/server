@@ -57,7 +57,8 @@ Auth column: **Bearer** = `Authorization: Bearer <seatToken>` (identifies your s
 
 The `events[]` entries are stamped with their global `seq` (command-log order). Note this `200` shape
 is *flat* (`apiVersion` at top level); the SSE frame nests `apiVersion`/`seq`/`event` per delivery.
-`409` is reserved for a future state-conflict and is not emitted today.
+`409` `{"error":...,"retryable":false}` means that no command will be taken from this seat any more: the
+game's time is up, the other players voted the seat out, or another server has taken over the game.
 
 ### Observe & read
 
@@ -66,7 +67,7 @@ is *flat* (`apiVersion` at top level); the SSE frame nests `apiVersion`/`seq`/`e
 | `GET /api/events` | Bearer | SSE stream of redacted event deltas for your seat | `text/event-stream`; frames `id: <seq>\ndata: <envelope>\n\n`. Resumable via `Last-Event-ID`. See [§3](#3-the-sse-event-stream). |
 | `GET /api/view` | Bearer | Bootstrap/reconnect snapshot + resume watermark | `{"apiVersion":1,"seq":<watermark>,"view":<redacted PlayerView>}` |
 | `GET /api/legal-commands` | Bearer | Commands your seat may legally issue now | `{"apiVersion":1,"commands":[<ready-to-POST command>,...]}` |
-| `GET /api/status` | public | Round / phase / whose turn | `{"apiVersion":1,"round":<int>,"phase":"<enum>","currentPlayer":<leader\|null>}` |
+| `GET /api/status` | public | Round / phase / whose turn | `{"apiVersion":1,"round":<int>,"phase":"<enum>","timeUp":<bool>,"aiWanted":["<leader>",...],"currentPlayer":<leader\|null>}`; see [Clocks](#clocks) |
 | `GET /api/catalog` | public | Static rules catalog JSON | `CatalogExporter.toJson` verbatim (carries `"schemaVersion"`; cacheable) |
 | `GET /api/meta` | public | Game id, seats, ruleset (never a token) | `{"apiVersion":1,"gameId":"<uuid>","players":["<leader>",...],"ruleset":{"broodWar":<bool>,"variants":[...]}}` |
 | `GET /api/health` | public | Liveness | `{"apiVersion":1,"status":"ok"}` |
@@ -117,6 +118,41 @@ game's later commands no longer fit today's rules; the recording then ends befor
 - **Resume:** `{"resumeJournalFile":"<path>"[,"resumeSnapshotFile":"<path>"]}` (players/ruleset/seed come from the journal header).
 
 A bad body, or a ruleset the engine cannot play with that many seats → `400`; a missing/invalid `X-Admin-Token` → `401` `{"apiVersion":1,"error":"missing or invalid X-Admin-Token"}`.
+
+### Clocks
+
+A game can have a time limit (`SCBG_GAME_ENDS_AT`) and a turn timer (`SCBG_TURN_TIMER`).
+
+| Method & path | Auth | Request body | Success (`200`) | Errors |
+|---|---|---|---|---|
+| `GET /api/clocks` | Bearer | – | `{"apiVersion":1,"clocks":<clocks>}` | `401` |
+| `POST /api/clocks/back` | Bearer | – | as above. Says that the player is there, like any accepted command | `401` |
+| `POST /api/clocks/vote` | Bearer | `{"choice":"AI"\|"REMOVE","key":"<provider>"}`; `key` is optional and names the provider whose saved API key the voter offers, never the key | as above | `400`; `401`; `409` no vote this seat may take part in |
+| `GET /admin/seats` | Admin | – | `{"apiVersion":1,"aiWanted":[{"player":"<leader>","offer":{"from":"<leader>","provider":"..."}\|null},...]}` | `401` |
+
+```
+{"gameLeftMs":<long|null>, "timeUp":<bool>,
+ "turn":{"seconds":180,"maxExtensions":5,"everyTurns":3,"started":<bool>} | null,
+ "seats":[{"player":"<leader>","by":"HUMAN|AI|AI_COMING|REMOVED","leftMs":<long|null>,"limitMs":<long>,
+           "extensions":<int>,"random":<bool>,"strikes":<int>},...],
+ "vote":{"player":"<leader>","leftMs":<long>,"voters":[...],"voted":[...]} | null}
+```
+
+- **Game timer.** When it ends, no command is taken any more, `phase` in `GET /api/status` is
+  `GAME_OVER` and `timeUp` is true. Nobody wins.
+- **Turn timer.** `leftMs` is null while a seat's clock stands still. It runs while the game waits for the
+  seat and is full again with every new turn, order placement and battle step. The clocks start once
+  every seat has opened its event stream, or 5 minutes after the first.
+- **Extensions.** At zero one refills the clock by itself. `everyTurns` turns completed in time (an order
+  placed or carried out) earn one more.
+- **Random moves.** Without an extension the server makes random moves (`random`) until the game waits
+  for somebody else. `strikes` counts such turns in a row without a sign of the player.
+- **Vote.** After 3 strikes the other people vote for 2 minutes, and all clocks stand still. More than
+  half of the votes for `REMOVE` remove the seat: the server destroys its pieces on its next turn, so the
+  rules eliminate it. Otherwise, also without any vote, the seat is `AI_COMING` until the manager gives
+  it to an AI, and listed in `aiWanted`. If nobody can vote, the game waits for the player.
+- **AIs** have 5 minutes per move and no extensions, and are never voted on.
+- All of this is in memory only, so a restart fills the clocks and ends a vote.
 
 ### Chat
 
@@ -184,6 +220,17 @@ data: {"apiVersion":1,"message":{"id":<long>,"from":"<leader>","ai":<bool>,"at":
 
 Without an `id:`, so `Last-Event-ID` keeps pointing at the last game event. They are not replayed: after a
 (re)connect, read `GET /api/chat?after=<last id you have>` and drop the ids you already know.
+
+### Clocks
+
+```
+event: clocks
+data: {"apiVersion":1,"clocks":<clocks>}
+
+```
+
+Sent on connecting and after every change, only in games with a [timer](#clocks), without an `id:`. It is
+always the whole picture; count the times down until the next one.
 
 ### Keepalive comments
 

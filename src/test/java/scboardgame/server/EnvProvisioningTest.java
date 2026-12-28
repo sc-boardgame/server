@@ -169,7 +169,8 @@ class EnvProvisioningTest {
                 OptionalLong.of(7L),
                 Optional.empty(),
                 List.of(),
-                false);
+                false,
+                scboardgame.server.clock.ClockConfig.NONE);
 
         assertTrue(direct.hasGameOverrides());
         assertFalse(direct.corsEnabled());
