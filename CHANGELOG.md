@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.0](https://github.com/sc-boardgame/server/compare/v0.8.0...v0.9.0) (2026-12-28)
+
+
+### Features
+
+* let a player take back a card played from the deck in battle ([#28](https://github.com/sc-boardgame/server/issues/28)) ([6fb9321](https://github.com/sc-boardgame/server/commit/6fb9321803efe4c207e2a44c135ba81d50fe5f2d))
+* let players undo moves in games with the undo rule ([#27](https://github.com/sc-boardgame/server/issues/27)) ([968ebb7](https://github.com/sc-boardgame/server/commit/968ebb7c11994a14730e79196ba932a8d530fd46))
+* tell players when a cloaked unit had no room to withdraw ([#30](https://github.com/sc-boardgame/server/issues/30)) ([63f2617](https://github.com/sc-boardgame/server/commit/63f261765989c39d653624cd516509ba5f4d46fc))
+
 ## [0.8.0](https://github.com/sc-boardgame/server/compare/v0.7.2...v0.8.0) (2026-12-28)
 
 
