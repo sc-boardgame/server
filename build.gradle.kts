@@ -58,7 +58,7 @@ dependencies {
     // transitive leak that a future Javalin upgrade could remove.
     implementation("org.slf4j:slf4j-api:2.0.20")
     implementation("org.postgresql:postgresql:42.7.15")
-    implementation("com.zaxxer:HikariCP:5.1.0")
+    implementation("com.zaxxer:HikariCP:7.1.0")
     // flyway-core and flyway-database-postgresql must stay on the same version.
     implementation("org.flywaydb:flyway-core:13.15.0")
     runtimeOnly("org.flywaydb:flyway-database-postgresql:13.15.0")
