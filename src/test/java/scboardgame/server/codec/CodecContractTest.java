@@ -134,8 +134,10 @@ class CodecContractTest {
      * <p>218 -&gt; 220 with Trump Card: {@code OvermindOrdersPlaced}, {@code OvermindTurnEnded}.
      *
      * <p>220 -&gt; 222 with forfeits: {@code PlayerForfeited}, {@code PlanningTurnsDropped}.
+     *
+     * <p>222 -&gt; 224: {@code RegroupingDecisionsDropped}, {@code LeadershipCardDecisionLapsed}.
      */
-    private static final int EVENT_SURFACE_COUNT = 222;
+    private static final int EVENT_SURFACE_COUNT = 224;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit

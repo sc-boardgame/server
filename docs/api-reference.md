@@ -512,6 +512,9 @@ rule}`, and `GameState.forfeited`; `EliminatedPlayerPiecesRemoved` gains `bases`
 `POST /api/commands` answers `409` to that seat and `GET /api/legal-commands` lists nothing; it may
 keep watching. The server makes the decisions the seat still owes, and ends the game once only AIs are
 left: they forfeit too, those behind first.
+
+**Eliminated players:** nobody waits for them any more. New events `RegroupingDecisionsDropped {player}`,
+and `LeadershipCardDecisionLapsed {player, card}` for a card choice the board no longer allows.
 >
 > **Engine M11 introduced the first inbound `org.pcollections`-typed fields**: `PlayEventCard.cards`
 > (`PVector<EventCardId>`, replacing the old single `EventCardId card`) and `UseSpecializedStrategy.
