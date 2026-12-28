@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.0](https://github.com/sc-boardgame/server/compare/v0.7.2...v0.8.0) (2026-12-28)
+
+
+### Features
+
+* let an AI ask to give up, with its human opponents deciding ([#24](https://github.com/sc-boardgame/server/issues/24)) ([1d0c526](https://github.com/sc-boardgame/server/commit/1d0c526490ddd5bd351d096dd3a11ef5a2465500))
+
+
+### Bug Fixes
+
+* **deps:** hold the card slot until the Adaptive Strategy choice is made ([#25](https://github.com/sc-boardgame/server/issues/25)) ([6b07cf5](https://github.com/sc-boardgame/server/commit/6b07cf5feb2db395995bd210431d4e25b23adf44))
+
 ## [0.7.2](https://github.com/sc-boardgame/server/compare/v0.7.1...v0.7.2) (2026-12-28)
 
 
