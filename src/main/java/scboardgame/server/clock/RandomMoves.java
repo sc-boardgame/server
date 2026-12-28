@@ -1,14 +1,10 @@
 package scboardgame.server.clock;
 
 import engine.command.Command;
-import engine.state.Frame;
-import engine.state.GameState;
 import engine.state.PlayerId;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.random.RandomGenerator;
-import scboardgame.server.auth.CommandActor;
 import scboardgame.server.host.GameHost;
 
 /** The moves the server makes for a seat nobody plays. */
@@ -58,28 +54,6 @@ final class RandomMoves {
 
     private static List<Command> narrowed(List<Command> all, List<Command> some) {
         return some.isEmpty() ? all : some;
-    }
-
-    /**
-     * Destroys the next piece of a seat that was voted out, which {@code UNIT-BG-070} allows at the
-     * start of its Execution turn. Without bases and units the seat is eliminated by the rules
-     * ({@code WIN-BG-090}), so a replay needs to know nothing about it.
-     */
-    boolean destroyNext(PlayerId seat) {
-        if (!startsTurn(host.currentState(), seat)) {
-            return false;
-        }
-        // Only its own pieces: in Trump Card a seat can decide for another player.
-        Optional<Command> next = host.legalCommands(seat).stream()
-                .filter(command -> destroys(command) && CommandActor.actorOf(command).equals(seat))
-                .findFirst();
-        return next.isPresent() && host.submit(seat, next.get()) instanceof GameHost.Accepted;
-    }
-
-    private static boolean startsTurn(GameState state, PlayerId seat) {
-        return state.flow().stack().size() == 1
-                && state.flow().stack().get(0) instanceof Frame.ExecutionFrame turn
-                && turn.current().equals(seat) && turn.revealed().isEmpty();
     }
 
     private static boolean destroys(Command command) {

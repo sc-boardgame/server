@@ -17,7 +17,9 @@ public record ClockSnapshot(
         /** The players voted for an AI, which hasn't taken the seat yet. */
         AI_COMING,
         /** The players voted the seat out. */
-        REMOVED
+        REMOVED,
+        /** The player gave up. */
+        FORFEITED
     }
 
     /**

@@ -67,7 +67,7 @@ game's time is up, the other players voted the seat out, or another server has t
 | `GET /api/events` | Bearer | SSE stream of redacted event deltas for your seat | `text/event-stream`; frames `id: <seq>\ndata: <envelope>\n\n`. Resumable via `Last-Event-ID`. See [§3](#3-the-sse-event-stream). |
 | `GET /api/view` | Bearer | Bootstrap/reconnect snapshot + resume watermark | `{"apiVersion":1,"seq":<watermark>,"view":<redacted PlayerView>}` |
 | `GET /api/legal-commands` | Bearer | Commands your seat may legally issue now | `{"apiVersion":1,"commands":[<ready-to-POST command>,...]}` |
-| `GET /api/status` | public | Round / phase / whose turn | `{"apiVersion":1,"round":<int>,"phase":"<enum>","timeUp":<bool>,"ai":["<leader>",...],"aiWanted":["<leader>",...],"currentPlayer":<leader\|null>}`; see [Clocks](#clocks) |
+| `GET /api/status` | public | Round / phase / whose turn | `{"apiVersion":1,"round":<int>,"phase":"<enum>","timeUp":<bool>,"ai":["<leader>",...],"aiWanted":["<leader>",...],"forfeited":["<leader>",...],"currentPlayer":<leader\|null>}`; see [Clocks](#clocks) |
 | `GET /api/catalog` | public | Static rules catalog JSON | `CatalogExporter.toJson` verbatim (carries `"schemaVersion"`; cacheable) |
 | `GET /api/meta` | public | Game id, seats, ruleset (never a token) | `{"apiVersion":1,"gameId":"<uuid>","players":["<leader>",...],"ruleset":{"broodWar":<bool>,"variants":[...]}}` |
 | `GET /api/health` | public | Liveness | `{"apiVersion":1,"status":"ok"}` |
@@ -140,7 +140,7 @@ A game can have a time limit (`SCBG_GAME_ENDS_AT`) and a turn timer (`SCBG_TURN_
 ```
 {"gameLeftMs":<long|null>, "timeUp":<bool>,
  "turn":{"seconds":180,"maxExtensions":5,"everyTurns":3,"started":<bool>} | null,
- "seats":[{"player":"<leader>","by":"HUMAN|AI|AI_COMING|REMOVED","leftMs":<long|null>,"limitMs":<long>,
+ "seats":[{"player":"<leader>","by":"HUMAN|AI|AI_COMING|REMOVED|FORFEITED","leftMs":<long|null>,"limitMs":<long>,
            "extensions":<int>,"random":<bool>,"strikes":<int>},...],
  "vote":{"player":"<leader>","leftMs":<long>,"voters":[...],"voted":[...]} | null}
 ```
@@ -155,9 +155,9 @@ A game can have a time limit (`SCBG_GAME_ENDS_AT`) and a turn timer (`SCBG_TURN_
 - **Random moves.** Without an extension the server makes random moves (`random`) until the game waits
   for somebody else. `strikes` counts such turns in a row without a sign of the player.
 - **Vote.** After 3 strikes the other people vote for 2 minutes, and all clocks stand still. More than
-  half of the votes for `REMOVE` remove the seat: the server destroys its pieces on its next turn, so the
-  rules eliminate it. Otherwise, also without any vote, the seat is `AI_COMING` until the manager gives
-  it to an AI, and listed in `aiWanted`. If nobody can vote, the game waits for the player.
+  half of the votes for `REMOVE` make the seat forfeit (`REMOVED`). Otherwise, also without any vote, the
+  seat is `AI_COMING` until the manager gives it to an AI, and listed in `aiWanted`. If nobody can vote,
+  the game waits for the player.
 - **AIs** have 5 minutes per move and no extensions, and are never voted on.
 - All of this is in memory only, so a restart fills the clocks and ends a vote. It also forgets which seats
   are AIs (`ai` in `GET /api/status`) until `PUT /admin/seats/{player}/token` says so again; the token may
@@ -504,6 +504,14 @@ catalog schema are unchanged.
 the engine's own `docs/api-reference.md` §3.20/§5.11. `Player` gains `lostComponents` and the
 Regrouping frame `owedResourceTokens`. A ruleset whose options don't go together, or don't fit the
 number of players, is refused at bootstrap with `400` (at startup, when it comes from `SCBG_RULESET`).
+
+**Forfeits:** new command `Forfeit {player}`, never listed in `GET /api/legal-commands`, new events
+`PlayerForfeited {player}` and `PlanningTurnsDropped {player}`, new rejection `NotInTheGame {player,
+rule}`, and `GameState.forfeited`; `EliminatedPlayerPiecesRemoved` gains `bases`. See the engine's
+`docs/api-reference.md` §3.22 for when the game ends and when the pieces go. Afterwards
+`POST /api/commands` answers `409` to that seat and `GET /api/legal-commands` lists nothing; it may
+keep watching. The server makes the decisions the seat still owes, and ends the game once only AIs are
+left: they forfeit too, those behind first.
 >
 > **Engine M11 introduced the first inbound `org.pcollections`-typed fields**: `PlayEventCard.cards`
 > (`PVector<EventCardId>`, replacing the old single `EventCardId card`) and `UseSpecializedStrategy.
