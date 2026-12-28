@@ -1,11 +1,17 @@
 package scboardgame.server.clock;
 
+import engine.command.Command;
 import engine.event.Event;
+import engine.query.VariantQuery;
+import engine.query.WinQuery;
+import engine.state.GameState;
 import engine.state.Player;
 import engine.state.PlayerId;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,11 +41,14 @@ import scboardgame.server.host.Subscriber;
  * <p><b>Turn timer.</b> A seat's clock runs while the game waits for that seat, and is full again with
  * every new turn, order placement and battle step. At zero an extension refills it; without one the
  * server makes random moves until the game waits for somebody else. After {@link #STRIKES} such turns
- * in a row without a sign of the player, the other players vote: an AI takes the seat, or it is
- * removed. All clocks stand still during the vote.
+ * in a row without a sign of the player, the other players vote: an AI takes the seat, or it
+ * forfeits. All clocks stand still during the vote.
  *
- * <p>Held in memory only: a restart of the server fills all clocks and ends a vote. Every move made
- * here is an ordinary command, so a replay shows it like any other.
+ * <p><b>Forfeits.</b> With or without a limit, the server makes the last decisions a player who gave
+ * up still owes, and once only AIs are left it ends the game: they forfeit too, those behind first.
+ *
+ * <p>The clocks are held in memory only: a restart of the server fills them and ends a vote. Every
+ * move made here is an ordinary command, so a replay shows it like any other.
  */
 public final class GameClocks implements AutoCloseable {
 
@@ -79,7 +88,8 @@ public final class GameClocks implements AutoCloseable {
     private static final class Seat {
         private final PlayerId player;
         private boolean seen;
-        private boolean removed;
+        /** Voted out. The seat forfeits at the next tick. */
+        private boolean votedOut;
         private boolean replaced;
         private Optional<Offer> offer = Optional.empty();
         private By by = By.HUMAN;
@@ -111,7 +121,7 @@ public final class GameClocks implements AutoCloseable {
 
         private Vote(Seat about, List<PlayerId> voters) {
             this.about = about;
-            this.voters = voters;
+            this.voters = new ArrayList<>(voters);
         }
     }
 
@@ -171,11 +181,9 @@ public final class GameClocks implements AutoCloseable {
         });
     }
 
-    /** Lets the time pass, if there is a limit at all. */
+    /** Lets the time pass. */
     public void start() {
-        if (config.any()) {
-            ticker.scheduleWithFixedDelay(this::tickSafely, TICK_MILLIS, TICK_MILLIS, TimeUnit.MILLISECONDS);
-        }
+        ticker.scheduleWithFixedDelay(this::tickSafely, TICK_MILLIS, TICK_MILLIS, TimeUnit.MILLISECONDS);
     }
 
     @Override
@@ -218,12 +226,23 @@ public final class GameClocks implements AutoCloseable {
             publish();
             return Optional.empty();
         }
-        if (config.turnTimer().isEmpty()) {
-            return Optional.empty();
+        noticeOwners();
+        if (config.turnTimer().isPresent()) {
+            readGame();
+            runClocks(passed);
         }
-        noticeAis();
-        readGame();
-        Optional<Seat> absent = Optional.empty();
+        Optional<Seat> absent = now.isBefore(nextMove) ? Optional.empty() : absentSeat();
+        absent.ifPresent(seat -> {
+            nextMove = now.plus(PACE);
+            seat.helped = true;
+        });
+        if (changed) {
+            publish();
+        }
+        return absent;
+    }
+
+    private void runClocks(Duration passed) {
         if (!started) {
             gather(passed);
         } else if (vote != null) {
@@ -233,17 +252,15 @@ public final class GameClocks implements AutoCloseable {
             }
         } else {
             seats.values().stream().filter(seat -> seat.toMove).forEach(seat -> run(seat, passed));
-            absent = now.isBefore(nextMove) ? Optional.empty()
-                    : seats.values().stream().filter(seat -> seat.toMove && (seat.random || seat.removed)).findFirst();
         }
-        absent.ifPresent(seat -> {
-            nextMove = now.plus(PACE);
-            seat.helped = true;
-        });
-        if (changed) {
-            publish();
-        }
-        return absent;
+    }
+
+    /** The seat the server has to act for now, if any. */
+    private Optional<Seat> absentSeat() {
+        Optional<Seat> leaver = seats.values().stream().filter(this::hasToForfeit).findFirst().or(this::lastAiBehind);
+        return leaver.isPresent() ? leaver : seats.values().stream()
+                .filter(seat -> waitsFor.contains(seat.player))
+                .filter(seat -> isGone(seat) || (seat.random && vote == null)).findFirst();
     }
 
     private void gather(Duration passed) {
@@ -257,7 +274,17 @@ public final class GameClocks implements AutoCloseable {
         }
     }
 
-    private void noticeAis() {
+    private void noticeOwners() {
+        if (vote != null && vote.voters.removeIf(this::isOut)) {
+            vote.ballots.keySet().retainAll(vote.voters);
+            changed = true;
+            if (vote.voters.isEmpty()) {
+                vote.about.waiting = true;
+                vote = null;
+            } else if (vote.ballots.size() == vote.voters.size()) {
+                countVotes();
+            }
+        }
         for (Seat seat : seats.values()) {
             By by = by(seat);
             if (by != seat.by) {
@@ -275,11 +302,12 @@ public final class GameClocks implements AutoCloseable {
 
     // -- the game --
 
-    /** Finds out whom the game waits for, if anything happened. */
+    /** Finds out whom the game waits for, if anything happened. Without a turn timer only forfeited seats matter. */
     private void look() {
         long watermark = host.watermark();
-        if (config.turnTimer().isPresent() && watermark != seen) {
+        if (watermark != seen) {
             waitsFor = seats.keySet().stream()
+                    .filter(player -> config.turnTimer().isPresent() || forfeited(player))
                     .filter(player -> RandomMoves.toMove(host.legalCommands(player))).collect(Collectors.toSet());
             seen = watermark;
         }
@@ -380,8 +408,11 @@ public final class GameClocks implements AutoCloseable {
     // -- the clocks --
 
     private By by(Seat seat) {
-        if (seat.removed) {
+        if (seat.votedOut) {
             return By.REMOVED;
+        }
+        if (forfeited(seat.player)) {
+            return By.FORFEITED;
         }
         if (ai.test(seat.player)) {
             return By.AI;
@@ -399,7 +430,7 @@ public final class GameClocks implements AutoCloseable {
     }
 
     private void run(Seat seat, Duration passed) {
-        if (seat.random || seat.waiting || seat.removed) {
+        if (seat.random || seat.waiting || isGone(seat)) {
             return;
         }
         seat.left = seat.left.minus(passed);
@@ -419,11 +450,14 @@ public final class GameClocks implements AutoCloseable {
     }
 
     private void moveFor(Seat seat) {
-        if (seat.removed && moves.destroyNext(seat.player)) {
-            return;
+        boolean made;
+        if (hasToForfeit(seat) || lastAiBehind().filter(behind -> behind == seat).isPresent()) {
+            made = host.submit(seat.player, new Command.Forfeit(seat.player)) instanceof GameHost.Accepted;
+        } else {
+            made = moves.play(seat.player, isGone(seat) ? RandomMoves.PATIENCE : seat.moves++);
         }
-        if (!moves.play(seat.player, seat.moves++)) {
-            LOG.warn("no random move was accepted for seat {}", seat.player.leader());
+        if (!made) {
+            LOG.warn("no move was accepted for seat {}", seat.player.leader());
             nextMove = nextMove.plus(PACE.multipliedBy(10));
         }
     }
@@ -433,11 +467,11 @@ public final class GameClocks implements AutoCloseable {
         seat.moves = 0;
         refill(seat);
         changed = true;
-        if (by(seat) != By.HUMAN || seat.here || eliminated(seat.player) || ++seat.strikes < STRIKES) {
+        if (by(seat) != By.HUMAN || seat.here || isOut(seat.player) || ++seat.strikes < STRIKES) {
             return;
         }
         List<PlayerId> voters = seats.values().stream()
-                .filter(other -> other != seat && by(other) == By.HUMAN && !eliminated(other.player))
+                .filter(other -> other != seat && by(other) == By.HUMAN && !isOut(other.player))
                 .map(other -> other.player).toList();
         if (voters.isEmpty()) {
             seat.waiting = true;
@@ -446,9 +480,40 @@ public final class GameClocks implements AutoCloseable {
         }
     }
 
-    private boolean eliminated(PlayerId player) {
-        Player state = host.currentState().players().get(player);
-        return state != null && state.eliminated();
+    // -- forfeits --
+
+    private boolean forfeited(PlayerId player) {
+        return host.currentState().forfeited().contains(player);
+    }
+
+    /** Forfeited, or eliminated by the others. */
+    private boolean isOut(PlayerId player) {
+        return WinQuery.isOut(host.currentState(), player);
+    }
+
+    /** Whether the seat plays no more. */
+    private boolean isGone(Seat seat) {
+        return seat.votedOut || forfeited(seat.player);
+    }
+
+    private boolean hasToForfeit(Seat seat) {
+        return seat.votedOut && !isOut(seat.player);
+    }
+
+    /** After a forfeit left only AIs: the one that is furthest behind, counting teams together. */
+    private Optional<Seat> lastAiBehind() {
+        GameState state = host.currentState();
+        List<Seat> left = seats.values().stream().filter(seat -> !isOut(seat.player)).toList();
+        if (state.forfeited().isEmpty() || left.stream().anyMatch(seat -> by(seat) == By.HUMAN)) {
+            return Optional.empty();
+        }
+        return left.stream().min(Comparator.comparingInt(seat -> VariantQuery.withTeammates(state, List.of(seat.player)).stream()
+                .mapToInt(player -> conquestPoints(state, player)).sum()));
+    }
+
+    private static int conquestPoints(GameState state, PlayerId player) {
+        Player known = state.players().get(player);
+        return known == null ? 0 : known.conquestPoints();
     }
 
     // -- the players --
@@ -501,12 +566,12 @@ public final class GameClocks implements AutoCloseable {
         return true;
     }
 
-    /** More than half of the votes remove the seat. Otherwise, also without any vote, an AI takes it. */
+    /** With more than half of the votes against it the seat forfeits. Otherwise, also without any vote, an AI takes it. */
     private void countVotes() {
         Seat seat = vote.about;
         long remove = vote.ballots.values().stream().filter(ballot -> ballot.choice() == Choice.REMOVE).count();
         if (remove * 2 > vote.ballots.size()) {
-            seat.removed = true;
+            seat.votedOut = true;
         } else {
             seat.replaced = true;
             seat.offer = vote.ballots.entrySet().stream()
@@ -531,8 +596,13 @@ public final class GameClocks implements AutoCloseable {
             return Optional.of("The game's time is up");
         }
         Seat seat = seats.get(player);
-        return seat != null && (by(seat) == By.AI_COMING || by(seat) == By.REMOVED)
-                ? Optional.of("The other players voted this seat out") : Optional.empty();
+        if (seat == null) {
+            return Optional.empty();
+        }
+        if (seat.votedOut || by(seat) == By.AI_COMING) {
+            return Optional.of("The other players voted this seat out");
+        }
+        return forfeited(player) ? Optional.of("This seat has forfeited the game") : Optional.empty();
     }
 
     /** The seats an AI should take over, with the API key offered for it. */
@@ -556,11 +626,11 @@ public final class GameClocks implements AutoCloseable {
         return new ClockSnapshot(
                 config.gameEndsAt().filter(_ -> !over).map(end -> notNegative(Duration.between(now, end))), timeUp, config.turnTimer(), started,
                 seats.values().stream().map(seat -> new ClockSnapshot.Seat(seat.player, by(seat),
-                        running && seat.toMove && !seat.waiting && !seat.removed
+                        running && seat.toMove && !seat.waiting && !isGone(seat)
                                 ? Optional.of(notNegative(seat.left.minus(passed))) : Optional.empty(),
                         limit(seat), seat.extensions, seat.random && running, seat.strikes)).toList(),
                 Optional.ofNullable(vote).map(open -> new ClockSnapshot.Vote(open.about.player,
-                        notNegative(open.left.minus(passed)), open.voters, List.copyOf(open.ballots.keySet()))));
+                        notNegative(open.left.minus(passed)), List.copyOf(open.voters), List.copyOf(open.ballots.keySet()))));
     }
 
     private static Duration notNegative(Duration duration) {
@@ -569,6 +639,8 @@ public final class GameClocks implements AutoCloseable {
 
     private void publish() {
         changed = false;
-        everyone.accept(snapshot());
+        if (config.any()) {
+            everyone.accept(snapshot());
+        }
     }
 }

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import engine.command.Command;
 import engine.state.PlayerId;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -122,6 +123,24 @@ class ClockEndpointTest {
             Thread.sleep(50);
         }
         assertEquals("AI", byOfPlayerTwo());
+    }
+
+    @Test
+    void afterForfeitingASeatWatchesButPlaysNoMore() throws Exception {
+        start(Map.of());
+        String other = CommandCodec.encode(new Command.Forfeit(Bootstrap.PLAYER_TWO)).toString();
+        assertEquals(403, post(Bootstrap.PLAYER_ONE, "/api/commands", other).statusCode(), "only one's own seat");
+        assertEquals("[]", MAPPER.readTree(get("/api/status").body()).get("forfeited").toString());
+
+        assertEquals(200, post(Bootstrap.PLAYER_TWO, "/api/commands", other).statusCode());
+        JsonNode status = MAPPER.readTree(get("/api/status").body());
+        assertEquals("[\"player2\"]", status.get("forfeited").toString());
+        assertEquals("GAME_OVER", status.get("phase").textValue());
+        assertEquals(409, post(Bootstrap.PLAYER_TWO, "/api/commands", other).statusCode());
+        assertEquals("{\"apiVersion\":1,\"commands\":[]}", http.send(
+                as(Bootstrap.PLAYER_TWO, "/api/legal-commands").build(), HttpResponse.BodyHandlers.ofString()).body());
+        assertEquals(200, http.send(
+                as(Bootstrap.PLAYER_TWO, "/api/view").build(), HttpResponse.BodyHandlers.ofString()).statusCode());
     }
 
     private String byOfPlayerTwo() throws Exception {

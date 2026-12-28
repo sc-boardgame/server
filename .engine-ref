@@ -286,4 +286,8 @@
 # and five rejections (208 -> 213).
 # ── 2026-12-27: the scenario Trump Card (rulesEngine#2) ────────────────────────────────────────
 # Two more events (218 -> 220) and one rejection (213 -> 214); `Engine.actingAs` is new.
-0f684927be897be86ed6fc370b63a9f5077139cf
+# ── 2026-12-28: forfeiting a game (rulesEngine#5) ─────────────────────────────────────────────
+# One command, `Forfeit` (117 -> 118); two events (220 -> 222) and one rejection (214 -> 215); `GameState.forfeited`.
+# ── 2026-12-28: nobody waits for an eliminated player (rulesEngine#8) ─────────────────────────
+# Two events (222 -> 224): `RegroupingDecisionsDropped`, `LeadershipCardDecisionLapsed`.
+06cd1546f4c35774f4c4a14979509bf95cea8192

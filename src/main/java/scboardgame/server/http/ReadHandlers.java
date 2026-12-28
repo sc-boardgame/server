@@ -62,12 +62,13 @@ public final class ReadHandlers {
      * {@code {"apiVersion":1,"commands":[<bare @type-tagged Command JSON>, ...]}} — a straight
      * passthrough of {@code Engine.legalCommands} for the seat resolved from the token (401 if
      * missing/invalid). M4.5 caveat (architecture.md §8): one canonical payment per candidate for
-     * any purchase/build command, not the full payment space.
+     * any purchase/build command, not the full payment space. Empty for a seat whose commands are
+     * refused anyway, such as one that forfeited.
      */
     private void legalCommands(Context ctx) {
         GameHostRegistry.Session session = registry.current();
         PlayerId seat = BearerAuth.requireSeat(ctx, session.seats());
-        List<Command> commands = session.host().legalCommands(seat);
+        List<Command> commands = clocks.refusal(seat).isPresent() ? List.of() : session.host().legalCommands(seat);
         ObjectNode body = OutboundJson.mapper().createObjectNode();
         body.put("apiVersion", OutboundJson.API_VERSION);
         ArrayNode array = body.putArray("commands");
@@ -81,10 +82,12 @@ public final class ReadHandlers {
      * {@code {"apiVersion":1,"round":<int>,"phase":"<SETUP|PLANNING|EXECUTION|REGROUPING|
      * GAME_OVER>","currentPlayer":<leader-string-or-null>}} — public, no viewpoint, derived purely
      * from {@code flow.stack()} (architecture.md §8). A game whose time is up is over too. {@code
-     * ai} lists the seats an AI plays, {@code aiWanted} those the players voted to give to one.
+     * ai} lists the seats an AI plays, {@code aiWanted} those the players voted to give to one, {@code
+     * forfeited} those that gave up.
      */
     private void status(Context ctx) {
-        GameStatus status = registry.current().host().status();
+        GameHost host = registry.current().host();
+        GameStatus status = host.status();
         ObjectNode body = OutboundJson.mapper().createObjectNode();
         body.put("apiVersion", OutboundJson.API_VERSION);
         body.put("round", status.round());
@@ -95,6 +98,8 @@ public final class ReadHandlers {
         clocks.ais().forEach(player -> ais.add(player.leader()));
         ArrayNode aiWanted = body.putArray("aiWanted");
         clocks.aiWanted().keySet().forEach(player -> aiWanted.add(player.leader()));
+        ArrayNode forfeited = body.putArray("forfeited");
+        host.currentState().forfeited().forEach(player -> forfeited.add(player.leader()));
         Optional<PlayerId> currentPlayer = timeUp ? Optional.empty() : status.currentPlayer();
         if (currentPlayer.isPresent()) {
             body.put("currentPlayer", currentPlayer.get().leader());

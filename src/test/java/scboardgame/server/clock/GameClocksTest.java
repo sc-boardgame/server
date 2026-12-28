@@ -2,12 +2,17 @@ package scboardgame.server.clock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import engine.EngineImpl;
 import engine.ReduceResult;
 import engine.catalog.CatalogFixtures;
+import engine.command.Command;
+import engine.query.WinQuery;
+import engine.state.Frame;
 import engine.state.GameState;
+import engine.state.Player;
 import engine.state.PlayerId;
 import engine.state.Variant;
 import java.time.Duration;
@@ -21,6 +26,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import scboardgame.server.clock.ClockSnapshot.By;
 import scboardgame.server.clock.GameClocks.Choice;
+import scboardgame.server.host.GameHost;
 import scboardgame.server.host.Journal;
 
 class GameClocksTest {
@@ -223,7 +229,7 @@ class GameClocksTest {
     /** Each seat in turn: the player leaves at the start, is voted out, and the others play on. */
     @ParameterizedTest
     @MethodSource("games")
-    void aRemovedPlayerIsEliminatedAndTheGameGoesOnAndReplays(int players, boolean broodWar, Variant[] variants) {
+    void aPlayerWhoIsVotedOutForfeitsAndTheGameGoesOnAndReplays(int players, boolean broodWar, Variant[] variants) {
         for (int leaver = 0; leaver < players; leaver++) {
             ClockConfig config = new ClockConfig(Optional.empty(), Optional.of(Table.TIMER));
             try (Table table = new Table(players, 100L + leaver, config, broodWar, variants)) {
@@ -246,8 +252,115 @@ class GameClocksTest {
                 }
                 assertTrue(table.over() || table.host.currentState().players().get(gone).eliminated(),
                         gone + " still plays at " + table.host.status());
+                assertTrue(table.host.currentState().forfeited().contains(gone));
                 assertEquals(table.host.currentState(), replayed(table));
             }
+        }
+    }
+
+    private static final ClockConfig NO_LIMITS = new ClockConfig(Optional.empty(), Optional.empty());
+
+    private static void forfeit(Table table, PlayerId player) {
+        assertInstanceOf(GameHost.Accepted.class, table.host.submit(player, new Command.Forfeit(player)));
+        table.clocks.present(player);
+        table.pass(GameClocks.PACE);
+    }
+
+    /** Each seat in turn gives up at some point of the game; the server makes the decisions it still owes. */
+    @ParameterizedTest
+    @MethodSource("games")
+    void withoutTimersAForfeitDoesNotHoldUpTheOthers(int players, boolean broodWar, Variant[] variants) {
+        for (int leaver = 0; leaver < players; leaver++) {
+            for (int movesBefore : new int[] {0, 12, 60, 150}) {
+                try (Table table = new Table(players, 300L + leaver, NO_LIMITS, broodWar, variants)) {
+                    for (int i = 0; i < movesBefore && !table.over(); i++) {
+                        table.move(table.toMove().getFirst());
+                    }
+                    PlayerId gone = table.players.get(leaver);
+                    if (table.over() || WinQuery.isOut(table.host.currentState(), gone)) {
+                        continue;
+                    }
+                    forfeit(table, gone);
+                    assertTrue(table.clocks.refusal(gone).isPresent());
+                    int round = table.host.status().round();
+                    for (int i = 0; !table.over() && table.host.status().round() < round + 2; i++) {
+                        assertTrue(i < 5_000, () -> "stuck at " + table.host.status());
+                        Optional<PlayerId> present = table.toMove().stream().filter(player -> !player.equals(gone)).findFirst();
+                        if (present.isPresent()) {
+                            table.move(present.get());
+                        } else {
+                            table.pass(GameClocks.PACE);
+                        }
+                    }
+                    assertEquals(table.host.currentState(), replayed(table));
+                    assertEquals(List.of(), table.published, "a game without limits shows no clocks");
+                }
+            }
+        }
+    }
+
+    /** Whoever gives up last among people ends the game: the AIs behind give up too, at any point. */
+    @ParameterizedTest
+    @MethodSource("games")
+    void aGameWithOnlyAisLeftEnds(int players, boolean broodWar, Variant[] variants) {
+        for (int movesBefore : new int[] {0, 12, 150}) {
+            try (Table table = new Table(players, 500L, NO_LIMITS, broodWar, variants)) {
+                table.ais.addAll(table.players.subList(1, players));
+                for (int i = 0; i < movesBefore && !table.over(); i++) {
+                    table.move(table.toMove().getFirst());
+                }
+                if (table.over() || WinQuery.isOut(table.host.currentState(), ONE)) {
+                    continue;
+                }
+                forfeit(table, ONE);
+                for (int i = 0; i < players; i++) {
+                    table.pass(GameClocks.PACE);
+                }
+                assertTrue(table.over(), () -> "still " + table.host.status());
+                assertEquals(table.host.currentState(), replayed(table));
+            }
+        }
+    }
+
+    @Test
+    void theLeadingAiWinsAGameThePeopleLeave() {
+        try (Table table = new Table(4, 7L, NO_LIMITS, false)) {
+            table.ais.addAll(List.of(TWO, THREE, new PlayerId("player4")));
+            for (int i = 0; i < 20_000 && leaders(table).size() != 1; i++) {
+                table.move(table.toMove().getFirst());
+            }
+            PlayerId leader = leaders(table).getFirst();
+            assertFalse(table.over());
+            table.ais.add(ONE);
+            table.ais.remove(table.players.stream().filter(player -> !player.equals(leader)).findFirst().orElseThrow());
+            forfeit(table, table.players.stream().filter(player -> !player.equals(leader)).findFirst().orElseThrow());
+            for (int i = 0; i < 4; i++) {
+                table.pass(GameClocks.PACE);
+            }
+            assertTrue(table.host.currentState().flow().stack().getFirst() instanceof Frame.GameOverFrame over
+                    && over.winners().contains(leader));
+        }
+    }
+
+    private static List<PlayerId> leaders(Table table) {
+        Map<PlayerId, Player> all = table.host.currentState().players();
+        int most = all.values().stream().mapToInt(Player::conquestPoints).max().orElse(0);
+        return all.values().stream().filter(player -> player.conquestPoints() == most).map(Player::id).toList();
+    }
+
+    @Test
+    void aVoterWhoForfeitsNoLongerCounts() {
+        try (Table table = Table.seated(4)) {
+            table.untilVoteAbout(TWO);
+            table.clocks.vote(THREE, Choice.REMOVE, Optional.empty());
+            table.clocks.vote(ONE, Choice.AI, Optional.empty());
+            forfeit(table, ONE);
+            assertEquals(List.of(THREE, new PlayerId("player4")),
+                    table.clocks.snapshot().vote().orElseThrow().voters());
+            table.clocks.vote(new PlayerId("player4"), Choice.REMOVE, Optional.empty());
+            table.pass(GameClocks.PACE);
+            table.pass(GameClocks.PACE);
+            assertTrue(table.host.currentState().forfeited().containsAll(List.of(ONE, TWO)));
         }
     }
 

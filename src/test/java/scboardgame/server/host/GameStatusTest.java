@@ -303,6 +303,7 @@ class GameStatusTest {
                 base.guardTokens(),
                 base.conquestPointTokens(),
                 base.transportImmunity(),
-                base.scenarioItems());
+                base.scenarioItems(),
+                base.forfeited());
     }
 }

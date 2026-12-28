@@ -132,8 +132,12 @@ class CodecContractTest {
      * BunkerRepaired}.
      *
      * <p>218 -&gt; 220 with Trump Card: {@code OvermindOrdersPlaced}, {@code OvermindTurnEnded}.
+     *
+     * <p>220 -&gt; 222 with forfeits: {@code PlayerForfeited}, {@code PlanningTurnsDropped}.
+     *
+     * <p>222 -&gt; 224: {@code RegroupingDecisionsDropped}, {@code LeadershipCardDecisionLapsed}.
      */
-    private static final int EVENT_SURFACE_COUNT = 220;
+    private static final int EVENT_SURFACE_COUNT = 224;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -185,8 +189,10 @@ class CodecContractTest {
      * BunkerNotRepairable}.
      *
      * <p>213 -&gt; 214 with Trump Card: {@code ForbiddenInScenario}.
+     *
+     * <p>214 -&gt; 215 with forfeits: {@code NotInTheGame}.
      */
-    private static final int REJECTION_SURFACE_COUNT = 214;
+    private static final int REJECTION_SURFACE_COUNT = 215;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
@@ -216,7 +222,8 @@ class CodecContractTest {
         // 111 -> 112 with `.engine-ref` 401b8b1 -> 6e614ce: UseSubtlePlanning (rulesEngine #39).
         // 112 -> 114 with rulesEngine #72: ExecuteOrderRemovingToken, TakeOwedResourceTokens.
         // 114 -> 117 with the scenarios: PickUpScenarioItem, ChooseScenarioEventCards, RepairBunker.
-        assertEquals(117, permitted.size(), "verified Command surface count drifted from 117");
+        // 117 -> 118 with forfeits: Forfeit.
+        assertEquals(118, permitted.size(), "verified Command surface count drifted from 118");
     }
 
     @Test
