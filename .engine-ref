@@ -293,4 +293,6 @@
 # ── 2026-12-28: undoing moves (rulesEngine#12) ────────────────────────────────────────────────
 # One command, `Undo` (118 -> 119); three events (224 -> 227) and one rejection (215 -> 216);
 # `GameState.undoPoints` (never sent to a player) and `PlayerView.undoableMoves`.
-12949abf51c012a8903173ed67bd182986ba6c0c
+# ── 2026-12-28: taking back a card played from the deck (rulesEngine#13) ──────────────────────
+# One event (227 -> 228): `CombatCardReturnedToDeck`.
+9ba1328f9672aab06d6ea4768784c022ab743656
