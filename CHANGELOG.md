@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0](https://github.com/sc-boardgame/server/compare/v0.5.1...v0.6.0) (2026-12-28)
+
+
+### Features
+
+* game timer, turn timer with extensions, and a vote on absent players ([#13](https://github.com/sc-boardgame/server/issues/13)) ([f9ba5b4](https://github.com/sc-boardgame/server/commit/f9ba5b4a7ea06aecd9832d62d8b711633242f294))
+* send players how many of their own orders are left ([#15](https://github.com/sc-boardgame/server/issues/15)) ([8375857](https://github.com/sc-boardgame/server/commit/837585725b237c3218f4327b90236ddae111623c))
+
+
+### Bug Fixes
+
+* **deps:** list two Event cards at once quickly on large maps ([#16](https://github.com/sc-boardgame/server/issues/16)) ([04b5648](https://github.com/sc-boardgame/server/commit/04b56489f686237cc6373d0148c0c3f2971711a5))
+
 ## [0.5.1](https://github.com/sc-boardgame/server/compare/v0.5.0...v0.5.1) (2026-12-28)
 
 
