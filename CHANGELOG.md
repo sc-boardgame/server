@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/sc-boardgame/server/compare/v0.11.1...v0.12.0) (2026-12-29)
+
+
+### Features
+
+* let AIs choose their factions last ([#41](https://github.com/sc-boardgame/server/issues/41)) ([8916e2d](https://github.com/sc-boardgame/server/commit/8916e2d5b2a6c83f41d03f8925f7d33079cdd15e))
+
 ## [0.11.1](https://github.com/sc-boardgame/server/compare/v0.11.0...v0.11.1) (2026-12-29)
 
 
