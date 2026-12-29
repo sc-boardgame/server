@@ -170,7 +170,8 @@ public record GameStatus(int round, Phase phase, Optional<PlayerId> currentPlaye
      *   <li><b>Step 8 {@code RESOLVE_SPLASH_DAMAGE}</b> — nobody. The actor is {@code
      *       BattleQuery.affectedPlayer} of the current {@code triggeredSplash} head ({@code
      *       :580-581}), a per-command question with no turn behind it.
-     *   <li><b>Step 9 {@code RESOLVE_RETREATS}</b> — the side named by {@code pendingRetreat()},
+     *   <li><b>Step 9 {@code RESOLVE_RETREATS}</b> — the side named by {@code pendingRetreat()}
+     *       or {@code pendingExcessUnitLoss()},
      *       resolved to its controller exactly as {@code decideRetreat} does ({@code :2366-2367}).
      *       Empty before the obligation exists — {@code autoTransition} ({@code :513-515})
      *       concludes the battle outright when no retreat is owed.
@@ -202,7 +203,8 @@ public record GameStatus(int round, Phase phase, Optional<PlayerId> currentPlaye
                     ? Optional.empty()
                     : Optional.of(frame.attacker());
             case RESOLVE_RETREATS -> frame.pendingRetreat()
-                    .map(retreat -> controllerOf(frame, retreat.side()));
+                    .map(retreat -> controllerOf(frame, retreat.side()))
+                    .or(() -> frame.pendingExcessUnitLoss().map(loss -> controllerOf(frame, loss.side())));
         };
     }
 

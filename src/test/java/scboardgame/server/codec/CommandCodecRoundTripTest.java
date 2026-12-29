@@ -154,6 +154,7 @@ class CommandCodecRoundTripTest {
         assertRoundTrips(new Command.Retreat(
                 PLAYER, ORDER, List.of(new UnitId(PLAYER, UNIT_DEF, 3), new UnitId(PLAYER, UNIT_DEF, 4)), Optional.of(ROUTE), 2));
         assertRoundTrips(new Command.Retreat(PLAYER, ORDER, List.of(new UnitId(PLAYER, UNIT_DEF, 3)), Optional.empty(), 1));
+        assertRoundTrips(new Command.DestroyExcessUnits(PLAYER, ORDER, List.of(new UnitId(PLAYER, UNIT_DEF, 3))));
         // Combat abilities (M9).
         assertRoundTrips(new Command.UseStartOfBattleAbility(PLAYER, ORDER, new CardId(20), PAYMENT));
         assertRoundTrips(new Command.UseConsume(PLAYER, ORDER, new CardId(21), Optional.of(new UnitId(PLAYER, UNIT_DEF, 7))));

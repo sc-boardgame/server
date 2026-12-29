@@ -126,6 +126,7 @@ public final class CommandCodec {
         register(registry, Command.ResolveSkirmish.class);
         register(registry, Command.ChooseSkirmishTarget.class);
         register(registry, Command.Retreat.class);
+        register(registry, Command.DestroyExcessUnits.class);
         // Combat abilities (M9).
         register(registry, Command.UseStartOfBattleAbility.class);
         register(registry, Command.UseConsume.class);

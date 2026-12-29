@@ -142,8 +142,10 @@ class CodecContractTest {
      * <p>227 -&gt; 228: {@code CombatCardReturnedToDeck}.
      *
      * <p>228 -&gt; 229: {@code CloakWithdrawalImpossible}.
+     *
+     * <p>229 -&gt; 230: {@code ExcessUnitLossPending}.
      */
-    private static final int EVENT_SURFACE_COUNT = 229;
+    private static final int EVENT_SURFACE_COUNT = 230;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -199,8 +201,10 @@ class CodecContractTest {
      * <p>214 -&gt; 215 with forfeits: {@code NotInTheGame}.
      *
      * <p>215 -&gt; 216 with undo: {@code NothingToUndo}.
+     *
+     * <p>216 -&gt; 217: {@code NoExcessUnitLossPending}.
      */
-    private static final int REJECTION_SURFACE_COUNT = 216;
+    private static final int REJECTION_SURFACE_COUNT = 217;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
@@ -232,7 +236,8 @@ class CodecContractTest {
         // 114 -> 117 with the scenarios: PickUpScenarioItem, ChooseScenarioEventCards, RepairBunker.
         // 117 -> 118 with forfeits: Forfeit.
         // 118 -> 119 with undo: Undo.
-        assertEquals(119, permitted.size(), "verified Command surface count drifted from 119");
+        // 119 -> 120: DestroyExcessUnits.
+        assertEquals(120, permitted.size(), "verified Command surface count drifted from 120");
     }
 
     @Test
