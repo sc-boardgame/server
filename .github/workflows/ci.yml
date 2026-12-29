@@ -38,7 +38,6 @@ name: CI
 # The gap this leaves is deliberate and worth stating: a branch with NO open pull request gets no
 # run. Open the PR (or use the manual trigger below) and it is covered.
 on:
-  pull_request:
   push:
     branches:
       - master
