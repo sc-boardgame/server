@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/sc-boardgame/server/compare/v0.10.0...v0.11.0) (2026-12-29)
+
+
+### Features
+
+* give AIs the same turn timer as players ([#33](https://github.com/sc-boardgame/server/issues/33)) ([077696e](https://github.com/sc-boardgame/server/commit/077696e69c615a83d4227ad041c2d0a5a080002e))
+
 ## [0.10.0](https://github.com/sc-boardgame/server/compare/v0.9.0...v0.10.0) (2026-12-29)
 
 
