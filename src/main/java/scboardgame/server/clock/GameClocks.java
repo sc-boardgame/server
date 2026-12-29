@@ -42,7 +42,7 @@ import scboardgame.server.host.Subscriber;
  * every new turn, order placement and battle step. At zero an extension refills it; without one the
  * server makes random moves until the game waits for somebody else. After {@link #STRIKES} such turns
  * in a row without a sign of the player, the other players vote: an AI takes the seat, or it
- * forfeits. All clocks stand still during the vote.
+ * forfeits. All clocks stand still during the vote. AIs play by the same clock, but nobody votes about them.
  *
  * <p><b>Forfeits.</b> With or without a limit, the server makes the last decisions a player who gave
  * up still owes, and once only AIs are left it ends the game: they forfeit too, those behind first. An
@@ -58,8 +58,8 @@ public final class GameClocks implements AutoCloseable {
 
     static final Duration VOTE = Duration.ofMinutes(2);
 
-    /** AIs think for about a minute per decision; this only frees a game from one that hangs. */
-    static final Duration AI_LIMIT = Duration.ofMinutes(5);
+    /** What the AI that takes over a seat has at least to get there; its program is only started then. */
+    static final Duration ARRIVAL = Duration.ofMinutes(5);
 
     /** What a seat has at least when the game comes back to it within the same turn. */
     static final Duration FLOOR = Duration.ofSeconds(30);
@@ -303,6 +303,10 @@ public final class GameClocks implements AutoCloseable {
                     seat.replaced = false;
                     seat.offer = Optional.empty();
                 }
+                if (hasExtensions(seat)) {
+                    seat.extensions = config.turnTimer().map(TurnTimer::start).orElse(0);
+                    seat.turns = 0;
+                }
                 refill(seat);
                 changed = true;
             }
@@ -334,8 +338,6 @@ public final class GameClocks implements AutoCloseable {
             }
             read = entry.firstSeq() + entry.events().size() - 1;
             Optional<Seat> actor = seatOf(CommandActor.actorOf(entry.command()));
-            // An AI is only watched for hanging, so each of its moves shows that it doesn't.
-            actor.filter(seat -> by(seat) == By.AI && !seat.random).ifPresent(this::refill);
             for (Event event : entry.events()) {
                 turnEnded(event, actor);
             }
@@ -408,7 +410,7 @@ public final class GameClocks implements AutoCloseable {
         // Random moves may still be going on, if it is the seat's turn again right away.
         seat.helped = seat.random;
         TurnTimer timer = config.turnTimer().orElseThrow();
-        if (!own || by(seat) != By.HUMAN || seat.extensions >= timer.max()) {
+        if (!own || !hasExtensions(seat) || seat.extensions >= timer.max()) {
             return;
         }
         seat.turns++;
@@ -441,8 +443,12 @@ public final class GameClocks implements AutoCloseable {
     }
 
     private Duration limit(Seat seat) {
-        Duration human = config.turnTimer().map(TurnTimer::limit).orElse(Duration.ZERO);
-        return by(seat) == By.HUMAN || human.compareTo(AI_LIMIT) > 0 ? human : AI_LIMIT;
+        Duration turn = config.turnTimer().map(TurnTimer::limit).orElse(Duration.ZERO);
+        return by(seat) != By.AI_COMING || turn.compareTo(ARRIVAL) > 0 ? turn : ARRIVAL;
+    }
+
+    private boolean hasExtensions(Seat seat) {
+        return by(seat) == By.HUMAN || by(seat) == By.AI;
     }
 
     private void refill(Seat seat) {
@@ -458,7 +464,7 @@ public final class GameClocks implements AutoCloseable {
             return;
         }
         changed = true;
-        if (by(seat) == By.HUMAN && seat.extensions > 0) {
+        if (hasExtensions(seat) && seat.extensions > 0) {
             seat.extensions--;
             refill(seat);
         } else {
