@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/sc-boardgame/server/compare/v0.9.0...v0.10.0) (2026-12-29)
+
+
+### Features
+
+* let the attacker choose which excess units are lost ([#31](https://github.com/sc-boardgame/server/issues/31)) ([c8bf80d](https://github.com/sc-boardgame/server/commit/c8bf80d889210e438e32681fdade4b45c14f417c))
+
 ## [0.9.0](https://github.com/sc-boardgame/server/compare/v0.8.0...v0.9.0) (2026-12-28)
 
 
