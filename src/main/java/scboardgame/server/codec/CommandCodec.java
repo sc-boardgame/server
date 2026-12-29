@@ -249,6 +249,7 @@ public final class CommandCodec {
         register(registry, Command.TakeOwedResourceTokens.class);
         register(registry, Command.Forfeit.class);
         register(registry, Command.Undo.class);
+        register(registry, Command.MoveFactionChoice.class);
         register(registry, Command.PickUpScenarioItem.class);
         register(registry, Command.ChooseScenarioEventCards.class);
         register(registry, Command.RepairBunker.class);

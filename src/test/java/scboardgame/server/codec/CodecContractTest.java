@@ -144,8 +144,10 @@ class CodecContractTest {
      * <p>228 -&gt; 229: {@code CloakWithdrawalImpossible}.
      *
      * <p>229 -&gt; 230: {@code ExcessUnitLossPending}.
+     *
+     * <p>230 -&gt; 231: {@code FactionChoiceMoved}.
      */
-    private static final int EVENT_SURFACE_COUNT = 230;
+    private static final int EVENT_SURFACE_COUNT = 231;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -203,8 +205,10 @@ class CodecContractTest {
      * <p>215 -&gt; 216 with undo: {@code NothingToUndo}.
      *
      * <p>216 -&gt; 217: {@code NoExcessUnitLossPending}.
+     *
+     * <p>217 -&gt; 218: {@code FactionChoiceNotMovable}.
      */
-    private static final int REJECTION_SURFACE_COUNT = 217;
+    private static final int REJECTION_SURFACE_COUNT = 218;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
@@ -237,7 +241,8 @@ class CodecContractTest {
         // 117 -> 118 with forfeits: Forfeit.
         // 118 -> 119 with undo: Undo.
         // 119 -> 120: DestroyExcessUnits.
-        assertEquals(120, permitted.size(), "verified Command surface count drifted from 120");
+        // 120 -> 121: MoveFactionChoice.
+        assertEquals(121, permitted.size(), "verified Command surface count drifted from 121");
     }
 
     @Test

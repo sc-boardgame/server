@@ -2,6 +2,7 @@ package scboardgame.server.clock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -107,16 +108,59 @@ class ClockEndpointTest {
         assertEquals(0, MAPPER.readTree(get("/api/status").body()).get("aiWanted").size());
     }
 
+    private void tellWhoPlays(PlayerId seat, boolean ai) throws Exception {
+        String token = running.seats().tokensByPlayer().get(seat);
+        HttpResponse<String> told = http.send(HttpRequest.newBuilder(uri("/admin/seats/" + seat.leader() + "/token"))
+                .header(AdminHandlers.ADMIN_TOKEN_HEADER, running.adminToken())
+                .PUT(HttpRequest.BodyPublishers.ofString("{\"token\":\"" + token + "\",\"ai\":" + ai + "}")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(204, told.statusCode(), told.body());
+    }
+
+    private PlayerId choosesNow() {
+        return running.seats().tokensByPlayer().keySet().stream()
+                .filter(seat -> !running.host().legalCommands(seat).isEmpty()).findFirst().orElseThrow();
+    }
+
+    @Test
+    void anAiChoosesItsFactionAfterThePeople() throws Exception {
+        start(Map.of(GameConfig.PLAYERS, "player1,player2,player3", GameConfig.SEED, "4242",
+                GameConfig.RULESET, "{\"broodWar\":true,\"variants\":[\"AI_FACTIONS_LAST\"]}"));
+        PlayerId first = choosesNow();
+
+        tellWhoPlays(first, true);
+        PlayerId second = choosesNow();
+        assertNotEquals(first, second);
+
+        tellWhoPlays(first, false);
+        assertEquals(first, choosesNow(), "a person took the seat");
+
+        tellWhoPlays(first, true);
+        for (int people = 0; people < 2; people++) {
+            PlayerId person = choosesNow();
+            assertNotEquals(first, person);
+            assertEquals(200, post(person, "/api/commands",
+                    CommandCodec.encode(running.host().legalCommands(person).getFirst()).toString()).statusCode());
+        }
+        assertEquals(first, choosesNow());
+    }
+
+    @Test
+    void withoutTheOptionAnAiChoosesInItsTurn() throws Exception {
+        start(Map.of());
+        PlayerId first = choosesNow();
+
+        tellWhoPlays(first, true);
+
+        assertEquals(first, choosesNow());
+        assertEquals(0, running.host().watermark());
+    }
+
     @Test
     void theServerIsToldWhichSeatsAreAisWithTheirTokens() throws Exception {
         start(Map.of(ClockConfig.TURN_TIMER, TIMER));
         assertEquals(0, MAPPER.readTree(get("/api/status").body()).get("ai").size());
-        String token = running.seats().tokensByPlayer().get(Bootstrap.PLAYER_TWO);
-        HttpResponse<String> told = http.send(HttpRequest.newBuilder(uri("/admin/seats/player2/token"))
-                .header(AdminHandlers.ADMIN_TOKEN_HEADER, running.adminToken())
-                .PUT(HttpRequest.BodyPublishers.ofString("{\"token\":\"" + token + "\",\"ai\":true}")).build(),
-                HttpResponse.BodyHandlers.ofString());
-        assertEquals(204, told.statusCode(), told.body());
+        tellWhoPlays(Bootstrap.PLAYER_TWO, true);
         assertEquals("[\"player2\"]", MAPPER.readTree(get("/api/status").body()).get("ai").toString());
         assertEquals(200, post(Bootstrap.PLAYER_TWO, "/api/clocks/back", "").statusCode(), "the same token still works");
         for (int i = 0; i < 50 && !byOfPlayerTwo().equals("AI"); i++) {
