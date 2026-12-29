@@ -47,11 +47,8 @@ image:
   digest: ""
   pullPolicy: IfNotPresent
 
-# Pull secret for Harbor. Created out of band in the games namespace and referenced by name — no
-# secret material in a values file, and Argo CD renders with `helm template`, which cannot look
-# up an existing one.
-imagePullSecrets:
-  - name: harbor-pull
+# Only needed when the images above come from a private registry.
+imagePullSecrets: []
 
 # ── Tokens ───────────────────────────────────────────────────────────────────────────────────
 # The manager creates this Secret BEFORE the Application and deletes it after the Application is

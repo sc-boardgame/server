@@ -1,7 +1,7 @@
 # Deployment — the game-server Helm chart and its delivery pipeline
 
 This is the **index and build order** for turning `server` from "an image you can `docker compose up`"
-into "a versioned chart in Harbor that a manager can instantiate one game at a time". It mirrors the
+into "a versioned chart that a manager can instantiate one game at a time". It mirrors the
 discipline of the sibling plans ([`../plan.md`](../plan.md),
 [`../persistence/plan.md`](../persistence/plan.md)): risk-first, each phase ends with a checkable exit
 criterion, and the load-bearing bets are proven before the easy surface area is filled in.
@@ -10,6 +10,10 @@ The consumer of everything here is [`manager`](../../../../manager). Its
 [`contracts.md`](../../../../manager/docs/implementation/contracts.md) §1 **is** the requirements
 document for the chart, and §2.1–§2.3 are the requirements for the server changes the chart needs to
 have something to configure. Read that first; this plan says how it gets built and where it deviates.
+
+> **The delivery pipeline has moved since.** `.github/workflows/packages.yml` publishes the image and
+> the chart to ghcr.io on a tag; the Gitea mirror and the Harbor build described below (D1, E, F, §6)
+> are gone.
 
 ---
 
