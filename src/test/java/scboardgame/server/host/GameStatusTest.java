@@ -174,6 +174,14 @@ class GameStatusTest {
                 "a defender retreat must name the defender, not the enclosing ExecutionFrame.current()");
     }
 
+    @Test
+    void excessUnitLossNamesTheSideThatMustChoose() {
+        Frame.BattleFrame frame = battle(BattleStep.RESOLVE_RETREATS)
+                .withPending(Optional.of(new PendingBattleDecision.ExcessUnitLoss(BattleSide.ATTACKER, 1)));
+
+        assertEquals(Optional.of(ATTACKER), currentPlayer(frame, DEFENDER));
+    }
+
     // --- The scan itself --------------------------------------------------------------------
 
     @Test
