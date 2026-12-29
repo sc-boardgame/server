@@ -109,7 +109,8 @@ game's time is up, the other players voted the seat out, or another server has t
 
 `PUT /admin/seats/{player}/token` is for a seat that somebody else takes over: the old token stops
 working at once and the seat's open event streams are closed. `ai` says whether an AI plays the seat
-from now on, `false` if left out. It answers `400` for an unknown seat, or a token that is malformed
+from now on, `false` if left out; with the option `AI_FACTIONS_LAST` the seat chooses its faction later or
+sooner because of it. It answers `400` for an unknown seat, or a token that is malformed
 or another seat's. The caller must also change it where `SCBG_SEAT_TOKENS` comes from, or a restart
 brings the old token back.
 
@@ -528,6 +529,12 @@ left: they forfeit too, those behind first.
 {player, rule}`. After `MoveUndone` only the view says what the board looks like. See the engine's
 `docs/api-reference.md` §3.23. Undoing gives no time back, and answers `409` while the server makes random
 moves for the seat. Bug reports leave out `GameState.undoPoints`.
+
+**AIs choose last** (the option `AI_FACTIONS_LAST` in the ruleset): new command `MoveFactionChoice {player,
+last}`, never listed in `GET /api/legal-commands`, new event `FactionChoiceMoved {player, last}`, new rejection
+`FactionChoiceNotMovable {player, rule}`, and `choosingFactionLast` in the Setup frame. The server sends the
+command itself when it is told who plays a seat; an AI may also send it, in case the server doesn't know yet
+that it is one. See the engine's `docs/api-reference.md` §3.24.
 
 **Eliminated players:** nobody waits for them any more. New events `RegroupingDecisionsDropped {player}`,
 and `LeadershipCardDecisionLapsed {player, card}` for a card choice the board no longer allows.

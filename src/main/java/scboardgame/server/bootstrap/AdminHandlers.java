@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import engine.Engine;
 import engine.EngineImpl;
 import engine.catalog.Catalog;
+import engine.command.Command;
+import engine.query.VariantQuery;
 import engine.state.GameState;
 import engine.state.PlayerId;
 import engine.state.Ruleset;
@@ -72,7 +74,8 @@ import scboardgame.server.host.Journal;
  * <h2>{@code PUT /admin/seats/{player}/token}</h2>
  *
  * Gives a seat the token in the body ({@code {"token":"...", "ai":false}}) and closes the seat's open
- * event streams, so that whoever held it before is out. {@code ai} says whether an AI plays it from now on. The caller must put the same token wherever this
+ * event streams, so that whoever held it before is out. {@code ai} says whether an AI plays it from now
+ * on, which with {@code Variant.AI_FACTIONS_LAST} also decides when the seat chooses its faction. The caller must put the same token wherever this
  * container reads {@code SCBG_SEAT_TOKENS} from, or a restart brings the old one back.
  */
 public final class AdminHandlers {
@@ -166,7 +169,8 @@ public final class AdminHandlers {
             throw new DecodeError("\"token\" must be 32 to 512 characters of URL-safe base64");
         }
         PlayerId player = new PlayerId(ctx.pathParam("player"));
-        Seats seats = registry.current().seats();
+        GameHostRegistry.Session session = registry.current();
+        Seats seats = session.seats();
         if (!seats.tokensByPlayer().containsKey(player)) {
             throw new DecodeError("there is no seat \"" + player.leader() + "\"");
         }
@@ -176,6 +180,10 @@ public final class AdminHandlers {
             throw new DecodeError(e.getMessage());
         }
         seats.setAi(player, ai.asBoolean(false));
+        if (VariantQuery.letsAisChooseFactionsLast(session.host().currentState())) {
+            // Refused where it changes nothing, such as once the seat has its faction.
+            session.host().submit(player, new Command.MoveFactionChoice(player, seats.isAi(player)));
+        }
         disconnect.accept(player);
         ctx.status(204);
     }

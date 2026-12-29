@@ -298,4 +298,7 @@
 # One event (228 -> 229): `CloakWithdrawalImpossible`.
 # ── 2026-12-29: choosing the excess units that are lost (rulesEngine#15) ──────────────────────
 # One command, `DestroyExcessUnits` (119 -> 120); one event (229 -> 230) and one rejection (216 -> 217).
-c653a379625af34ab1a398e90254b1def079023d
+# ── 2026-12-29: AIs choose their factions last (rulesEngine#19) ────────────────────────────────
+# One command, `MoveFactionChoice` (120 -> 121); one event (230 -> 231) and one rejection (217 -> 218);
+# `SetupFrame.choosingFactionLast`.
+14eb38ea56706d5c28cf85b80d291b040aab52eb

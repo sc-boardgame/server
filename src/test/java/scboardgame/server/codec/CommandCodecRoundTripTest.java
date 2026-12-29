@@ -780,6 +780,11 @@ class CommandCodecRoundTripTest {
     }
 
     @Test
+    void moveFactionChoiceRoundTrips() {
+        assertRoundTrips(new Command.MoveFactionChoice(PLAYER, true));
+    }
+
+    @Test
     void scenarioCommandsRoundTrip() {
         OrderId order = new OrderId(PLAYER, OrderType.MOBILIZE, false, 0);
         assertRoundTrips(new Command.PickUpScenarioItem(
