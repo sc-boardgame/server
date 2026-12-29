@@ -13,8 +13,8 @@ name: CI
 #     server/        <- this repo
 #     rulesEngine/   <- the engine
 #
-# — and the engine revision comes from `.engine-ref`, exactly as .gitea/workflows/build-publish.yml
-# resolves it. Read that file's header for why the pin exists and what moving it means.
+# — and the engine revision comes from `.engine-ref`, exactly as packages.yml resolves it.
+# Read that file's header for why the pin exists and what moving it means.
 #
 # ── GitHub configuration (Settings -> Secrets and variables -> Actions) ─────────────
 #   Secret    SIBLING_REPO_TOKEN   optional; reads the sibling repo while it is private. Pull
@@ -59,9 +59,6 @@ jobs:
   verify:
     name: verify (build + tests)
     runs-on: ubuntu-latest
-    # The self-hosted Gitea runner also executes .github/workflows/ (see push-to-gitea.yml), and
-    # this job has no business running there — .gitea/workflows/ is that side's pipeline.
-    if: ${{ github.server_url == 'https://github.com' }}
     steps:
       - name: Checkout server
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -139,3 +136,31 @@ jobs:
           name: test-report
           path: server/build/reports/tests/test
           if-no-files-found: ignore
+
+  chart:
+    name: chart (lint + golden renders)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Lint the chart against every ci/ values file
+        run: |
+          set -euo pipefail
+          for values in charts/sc-game-server/ci/*.yaml; do
+            helm lint charts/sc-game-server --strict -f "$values"
+          done
+
+      - name: Diff the rendered chart against the golden files
+        run: bash charts/sc-game-server/tests/render.sh --check
+
+      - name: The schema rejects every tests/invalid/ values file
+        run: |
+          set -euo pipefail
+          for values in charts/sc-game-server/tests/invalid/*.yaml; do
+            if helm template t charts/sc-game-server -f "$values" >/dev/null 2>&1; then
+              echo "::error::values.schema.json did not reject $(basename "$values")"
+              exit 1
+            fi
+          done

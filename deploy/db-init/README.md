@@ -16,19 +16,6 @@ about a missing setup step. This Job is the missing owner.
 
 ## Run it
 
-The namespace needs a `harbor-pull` image-pull secret — the Harbor project is private, and without
-it the pod sits in `ImagePullBackOff` and the Job never completes, visible only as an `oc wait`
-timeout. The game chart's `imagePullSecrets` names the same secret, so a namespace that can run
-games already has it:
-
-```sh
-oc create secret docker-registry harbor-pull -n sc-games \
-  --docker-server=registry.example.com \
-  --docker-username='robot$sc-boardgame+sc-boardgame-ci' --docker-password=<robot secret>
-```
-
-Then:
-
 ```sh
 # 1. Edit job.yaml: the image tag, and the database Service/name/secret if they differ.
 oc apply -n sc-games -f job.yaml

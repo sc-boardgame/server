@@ -11,9 +11,8 @@
 #
 # FORMAT
 # One non-comment, non-blank line: a branch, tag or full SHA in sc-boardgame/rulesEngine.
-# `.gitea/workflows/build-publish.yml` reads it (stripping comments) and checks that ref out
-# beside the server before building. The Gitea variable RULES_ENGINE_REF overrides it for a
-# one-off build without a commit; nothing else reads this file.
+# `ci.yml` and `packages.yml` read it (stripping comments) and check that ref out beside the server
+# before building. The variable RULES_ENGINE_REF overrides it for a one-off CI run.
 #
 # A branch is fine day to day. Pin a tag or SHA for a release build you want to be able to
 # reproduce byte for byte later.

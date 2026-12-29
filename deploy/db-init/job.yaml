@@ -46,14 +46,6 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
-      # The Harbor project is private, so this is required, not optional — without it the pod sits
-      # in ImagePullBackOff and the Job never completes, reported only as a `oc wait` timeout.
-      # Same secret the game chart's imagePullSecrets names; create it once per namespace:
-      #   oc create secret docker-registry harbor-pull -n sc-games \
-      #     --docker-server=registry.example.com \
-      #     --docker-username='robot$sc-boardgame+sc-boardgame-ci' --docker-password=...
-      imagePullSecrets:
-        - name: harbor-pull
       securityContext:
         runAsNonRoot: true
         seccompProfile:
@@ -71,7 +63,7 @@ spec:
           #   sc-game-server 0.1.0     the CHART version, which drops the `v` (semver, not a ref)
           # The migrations live inside the image, so the tag pinned here IS the schema version you
           # get. That is exactly the case for the one name that cannot be moved out from under you.
-          image: registry.example.com/sc-boardgame/server:v0.1.0-6a162c16
+          image: ghcr.io/sc-boardgame/server:0.10.0
           imagePullPolicy: IfNotPresent
           # The image's entrypoint is the SERVER, which binds a port and blocks forever — a Job
           # running it would never complete. SchemaMigrator opens the pool (which runs Flyway),
