@@ -299,4 +299,4 @@
 # One event (228 -> 229): `CloakWithdrawalImpossible`.
 # ── 2026-12-29: choosing the excess units that are lost (rulesEngine#15) ──────────────────────
 # One command, `DestroyExcessUnits` (119 -> 120); one event (229 -> 230) and one rejection (216 -> 217).
-71520c6f6a018f6f357bd8346b3ee4b7eaa2a389
+c653a379625af34ab1a398e90254b1def079023d
