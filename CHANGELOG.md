@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/sc-boardgame/server/compare/v0.11.0...v0.11.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** count every bonus in a skirmish's final attack and health ([#37](https://github.com/sc-boardgame/server/issues/37)) ([95c237d](https://github.com/sc-boardgame/server/commit/95c237d42b2abbe1d3c99b157579fa5ff1c8df8b))
+
 ## [0.11.0](https://github.com/sc-boardgame/server/compare/v0.10.0...v0.11.0) (2026-12-29)
 
 
