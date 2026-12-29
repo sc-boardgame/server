@@ -161,7 +161,8 @@ A game can have a time limit (`SCBG_GAME_ENDS_AT`) and a turn timer (`SCBG_TURN_
   half of the votes for `REMOVE` make the seat forfeit (`REMOVED`). Otherwise, also without any vote, the
   seat is `AI_COMING` until the manager gives it to an AI, and listed in `aiWanted`. If nobody can vote,
   the game waits for the player.
-- **AIs** have 5 minutes per move and no extensions, and are never voted on.
+- **AIs** have the same turn time and extensions as everybody. They are never voted on: out of time, they get
+  random moves every time. The AI that takes over a seat after a vote has at least 5 minutes to arrive.
 - **Forfeit offers.** An AI only gives up if more than half of its human opponents agree (`voters`); then the
   server makes it forfeit. It plays on once that can't happen any more, also after a tie, and if the round
   ends first. The game and its clocks go on meanwhile. Works in games without a timer too.

@@ -198,18 +198,69 @@ class GameClocksTest {
     }
 
     @Test
-    void anAiThatHangsIsMovedForButNeverVotedOn() {
-        try (Table table = Table.seated(2)) {
+    void anAiHasTheClockOfAPlayerButIsNeverVotedOn() {
+        try (Table table = Table.seated(3)) {
             table.ais.add(TWO);
             table.pass(Duration.ZERO);
             table.until(TWO);
-            long before = table.host.watermark();
-            table.pass(GameClocks.AI_LIMIT.minus(SECOND));
-            assertEquals(before, table.host.watermark());
+            assertEquals(Optional.of(Table.LIMIT), table.seat(TWO).left());
+            table.pass(Table.LIMIT);
+            assertEquals(0, table.seat(TWO).extensions());
+            assertEquals(Optional.of(Table.LIMIT), table.seat(TWO).left());
+            for (int turns = 0; turns < GameClocks.STRIKES + 1; turns++) {
+                table.until(TWO);
+                table.pass(Table.LIMIT);
+                assertTrue(table.seat(TWO).random());
+                for (int i = 0; i < 500 && table.seat(TWO).random(); i++) {
+                    table.pass(GameClocks.PACE);
+                }
+                assertEquals(0, table.seat(TWO).strikes());
+                assertEquals(Optional.empty(), table.clocks.snapshot().vote());
+            }
+        }
+    }
+
+    @Test
+    void anAiGetsNoMoreTimeForAMoveWithinItsTurn() {
+        try (Table table = Table.seated(2)) {
+            table.ais.add(TWO);
+            boolean stayed = false;
+            for (int i = 0; i < 3_000 && !stayed; i++) {
+                table.until(TWO);
+                table.pass(SECOND);
+                Optional<Duration> before = table.seat(TWO).left();
+                table.move(TWO);
+                stayed = table.seat(TWO).left().equals(before);
+            }
+            assertTrue(stayed);
+        }
+    }
+
+    @Test
+    void anAiEarnsExtensions() {
+        try (Table table = Table.seated(2)) {
+            table.ais.add(TWO);
+            for (int i = 0; i < 3_000 && !table.over(); i++) {
+                table.move(table.toMove().getFirst());
+            }
+            assertEquals(3, table.seat(TWO).extensions());
+        }
+    }
+
+    @Test
+    void theAiThatTakesOverASeatHasTimeToArriveAndStartsAfresh() {
+        try (Table table = Table.seated(3)) {
+            table.untilVoteAbout(TWO);
+            assertEquals(0, table.seat(TWO).extensions());
+            table.pass(GameClocks.VOTE);
+            table.until(TWO);
+            assertEquals(By.AI_COMING, table.seat(TWO).by());
+            assertEquals(Optional.of(GameClocks.ARRIVAL), table.seat(TWO).left());
+
+            table.ais.add(TWO);
             table.pass(SECOND);
-            assertTrue(table.host.watermark() > before);
-            table.pass(GameClocks.PACE);
-            assertEquals(0, table.seat(TWO).strikes());
+            assertEquals(Optional.of(Table.LIMIT), table.seat(TWO).left().map(left -> left.plus(SECOND)));
+            assertEquals(1, table.seat(TWO).extensions());
         }
     }
 
