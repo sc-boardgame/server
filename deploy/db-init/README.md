@@ -5,9 +5,8 @@ One `Job`, run once per database, before any game exists.
 ## The gap this closes
 
 Game servers run Flyway **`validate`**, never `migrate`. The
-[`sc-game-server`](../../charts/sc-game-server) chart sets `SCBG_DB_MIGRATE=false` and the manager's
-[`contracts.md`](../../../manager/docs/implementation/contracts.md) §1.1 requires it, for a good
-reason: every game shares one schema in one database, and games are created constantly and
+[`sc-game-server`](../../charts/sc-game-server) chart sets `SCBG_DB_MIGRATE=false` and the manager
+requires it, for a good reason: every game shares one schema in one database, and games are created constantly and
 concurrently, so a migration attached to a game release would be a race between however many games
 happened to start at the same moment.
 

@@ -1,12 +1,12 @@
 # sc-game-server
 
 One Helm release per running game. The chart renders a single-replica game server wrapping the
-[`rulesEngine`](../../../rulesEngine), exposed over HTTP + SSE on its own Route and journalled to a
+[`rulesEngine`](https://github.com/sc-boardgame/rulesEngine), exposed over HTTP + SSE on its own Route and journalled to a
 PostgreSQL database it does not own.
 
-It is instantiated by the [`manager`](../../../manager), which creates one Argo CD `Application` per
-game carrying this chart's values inline. Nothing here syncs anything; the chart is published to
-Harbor as an OCI artifact and the manager references it by version.
+It is instantiated by the `manager` (the lobby app), which creates one Argo CD `Application` per
+game carrying this chart's values inline. Nothing here syncs anything; the chart is published
+as an OCI artifact and the manager references it by version.
 
 ```
 oci://ghcr.io/sc-boardgame/charts/sc-game-server
@@ -75,7 +75,7 @@ options, and why [`tests/golden/`](tests/golden) diffs the rendered output in CI
    server timeout is **30 seconds**. An SSE stream is an idle-for-minutes HTTP response, so without
    this annotation every event feed dies after 30s and the symptom looks exactly like a client bug.
    This is the cluster-side twin of the `proxy_read_timeout 1h;` that
-   [`ui-browser/deploy/README.md`](../../../ui-browser/deploy/README.md) already calls "the one hard
+   [`ui-browser/deploy/README.md`](https://github.com/sc-boardgame/ui-browser/blob/HEAD/deploy/README.md) already calls "the one hard
    requirement".
 
 2. **The Service port is named `http` and the Route targets it by name.** A numeric `targetPort`
