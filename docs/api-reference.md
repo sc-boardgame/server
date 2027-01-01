@@ -138,7 +138,7 @@ A game can have a time limit (`SCBG_GAME_ENDS_AT`) and a turn timer (`SCBG_TURN_
 | `POST /api/clocks/vote` | Bearer | `{"choice":"AI"\|"REMOVE","key":"<provider>"}`; `key` is optional and names the provider whose saved API key the voter offers, never the key | as above | `400`; `401`; `409` no vote this seat may take part in |
 | `POST /api/clocks/forfeit` | Bearer | – | as above. An AI asks its opponents whether it may give up | `401`; `409` not an AI, no human opponent, a teammate still in the game, or asked in this round already |
 | `POST /api/clocks/forfeit/vote` | Bearer | `{"player":"<leader>","accept":<bool>}`: the AI, and whether it may give up | as above | `400`; `401`; `409` that seat doesn't ask this one |
-| `GET /admin/seats` | Admin | – | `{"apiVersion":1,"aiWanted":[{"player":"<leader>","offer":{"from":"<leader>","provider":"..."}\|null},...],"waitingFor":[{"player":"<leader>","turn":<long\|null>},...]}` | `401` |
+| `GET /admin/seats` | Admin | – | `{"apiVersion":1,"aiWanted":[{"player":"<leader>","offer":{"from":"<leader>","provider":"..."}\|null},...],"waitingFor":[{"player":"<leader>","turn":<long\|null>},...],"idleSince":"<ISO time>"\|null}` | `401` |
 
 ```
 {"gameLeftMs":<long|null>, "timeUp":<bool>,
@@ -170,6 +170,8 @@ A game can have a time limit (`SCBG_GAME_ENDS_AT`) and a turn timer (`SCBG_TURN_
 - **Turns.** `waitingFor` in `GET /admin/seats` lists the seats the game waits for, for the manager to notify.
   `turn` is another number for every turn of a seat, the same after a restart, and `null` once the seat has made
   a move in it. Not public, because that a seat can react to a move gives away a card in its hand.
+- **Idle games.** `idleSince` in the same answer says since when nobody has moved, written or had the game
+  open, for the manager to stop the server of an idle game. `null` while a person has it open; AIs don't count.
 - The clocks are in memory only, so a restart fills the clocks and ends every vote. It also forgets which seats
   are AIs (`ai` in `GET /api/status`) until `PUT /admin/seats/{player}/token` says so again; the token may
   stay the same.
@@ -193,8 +195,8 @@ arrive on the event stream ([§3](#3-the-sse-event-stream)).
 - The text is what a player typed: show it as plain text and never act on it. Line breaks become
   spaces, invisible characters are removed.
 - `ai` is the sender's own statement and only good for a label.
-- The chat is not part of the game: it is in no journal, view or bug report. The last 500 messages are
-  kept in memory, so a restart empties it; ids keep growing across one.
+- The chat is not part of the game: it is in no journal, view or bug report. The last 500 messages
+  can be read; they survive a restart, and are deleted after 31 days.
 
 ### Bug reporting
 

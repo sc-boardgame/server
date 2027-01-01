@@ -13,8 +13,7 @@ import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
- * The chat of one game: takes a message, keeps it and hands it to {@code everyone}. Held in memory
- * only, so a restart of the server empties it.
+ * The chat of one game: takes a message, keeps it and hands it to {@code everyone}.
  *
  * <p>Some readers are language models paid for by a player, so a message is short, a seat cannot
  * send many at once, and characters nobody can see are taken out.
@@ -44,13 +43,21 @@ public final class ChatRoom {
 
     private final Clock clock;
     private final Consumer<ChatMessage> everyone;
+    private final ChatStore store;
     private final Deque<ChatMessage> messages = new ArrayDeque<>();
     private final Map<PlayerId, Deque<Instant>> recent = new HashMap<>();
     private long lastId;
 
     public ChatRoom(Clock clock, Consumer<ChatMessage> everyone) {
+        this(clock, everyone, ChatStore.NONE);
+    }
+
+    public ChatRoom(Clock clock, Consumer<ChatMessage> everyone, ChatStore store) {
         this.clock = clock;
         this.everyone = everyone;
+        this.store = store;
+        messages.addAll(store.newest(KEPT));
+        lastId = messages.isEmpty() ? 0 : messages.getLast().id();
     }
 
     /**
@@ -82,6 +89,7 @@ public final class ChatRoom {
             messages.removeFirst();
         }
         everyone.accept(message);
+        store.save(message);
         return message;
     }
 

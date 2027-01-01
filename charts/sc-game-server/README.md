@@ -82,7 +82,7 @@ options, and why [`tests/golden/`](tests/golden) diffs the rendered output in CI
    against a Service that names its ports is the classic OpenShift 503 that looks like the app is
    down.
 
-3. **`replicas: 1` and `strategy: Recreate`, neither configurable.** One game has one authoritative
+3. **`replicas: 1` (`0` while `suspended`) and `strategy: Recreate`.** One game has one authoritative
    writer. The journal's lease/epoch fencing means a second container *fences* the first, whose
    in-flight commands then fail with 409 — so a rolling update would fence the game mid-move.
    `replicaCount` is rejected by `values.schema.json` rather than ignored.

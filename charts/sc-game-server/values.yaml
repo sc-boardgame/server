@@ -38,6 +38,9 @@ game:
     broodWar: false
     variants: []
 
+# true stops the server and keeps the game: it goes on where it was once this is false again.
+suspended: false
+
 image:
   registry: ghcr.io
   repository: sc-boardgame/server
@@ -199,9 +202,9 @@ resources:
 probes:
   startup:
     enabled: true
-    initialDelaySeconds: 5
-    periodSeconds: 5
-    failureThreshold: 60 # up to 5 minutes to fold a long journal
+    initialDelaySeconds: 2
+    periodSeconds: 1 # players wait for a suspended game to start
+    failureThreshold: 300 # up to 5 minutes to fold a long journal
     timeoutSeconds: 3
   liveness:
     enabled: true

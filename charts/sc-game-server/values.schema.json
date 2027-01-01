@@ -7,6 +7,7 @@
   "properties": {
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string" },
+    "suspended": { "type": "boolean" },
 
     "game": {
       "type": "object",

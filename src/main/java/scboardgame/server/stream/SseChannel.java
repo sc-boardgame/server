@@ -199,6 +199,8 @@ public final class SseChannel {
     private final long keepAliveMillis;
     private Consumer<Subscriber> greeting = _ -> {
     };
+    private Runnable farewell = () -> {
+    };
     /** Each seat's open streams, the oldest first. Guarded by itself. */
     private final Map<PlayerId, Deque<SseClient>> open = new HashMap<>();
 
@@ -261,6 +263,19 @@ public final class SseChannel {
     public SseChannel greeting(Consumer<Subscriber> greeting) {
         this.greeting = greeting;
         return this;
+    }
+
+    /** Has {@code farewell} called whenever a connection ends. */
+    public SseChannel farewell(Runnable farewell) {
+        this.farewell = farewell;
+        return this;
+    }
+
+    /** Whether a seat that no AI plays has a stream open. */
+    public boolean watched() {
+        synchronized (open) {
+            return open.entrySet().stream().anyMatch(seat -> !seat.getValue().isEmpty() && !seats.isAi(seat.getKey()));
+        }
     }
 
     /**
@@ -400,6 +415,7 @@ public final class SseChannel {
         synchronized (open) {
             open.getOrDefault(seat, new ArrayDeque<>()).remove(client);
         }
+        farewell.run();
     }
 
     /**
