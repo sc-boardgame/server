@@ -27,8 +27,10 @@ import scboardgame.server.bugreport.BugReportConfig;
 import scboardgame.server.bugreport.BugReportHandler;
 import scboardgame.server.chat.ChatHandler;
 import scboardgame.server.chat.ChatRoom;
+import scboardgame.server.chat.ChatStore;
 import scboardgame.server.clock.ClockHandler;
 import scboardgame.server.clock.GameClocks;
+import scboardgame.server.host.Activity;
 import scboardgame.server.host.GameHost;
 import scboardgame.server.host.GameHostRegistry;
 import scboardgame.server.host.InMemoryJournal;
@@ -45,6 +47,7 @@ import scboardgame.server.persistence.Database;
 import scboardgame.server.persistence.GameRegistry;
 import scboardgame.server.persistence.PersistenceConfig;
 import scboardgame.server.persistence.PostgresJournal;
+import scboardgame.server.persistence.StoredChat;
 import scboardgame.server.replay.ReplayHandlers;
 import scboardgame.server.stream.SseChannel;
 
@@ -311,7 +314,7 @@ public final class ServerMain {
                 new Journal.Seed(TreePVector.from(provisioned.seats()), provisioned.ruleset(), provisioned.seed()));
         GameHost host = new GameHost(catalog, provisioned.state(), journal);
         return wire(port, sseSubscriberCapacity, catalog, host,
-                provisioned.seats(), provisioned.ruleset(), UUID.randomUUID().toString(), null, game, bugReport, true);
+                provisioned.seats(), provisioned.ruleset(), UUID.randomUUID().toString(), null, game, bugReport, true, ChatStore.NONE);
     }
 
     /**
@@ -415,7 +418,7 @@ public final class ServerMain {
 
             List<PlayerId> seats = List.copyOf(lease.seed().players());
             return wire(port, sseSubscriberCapacity, catalog, host,
-                    seats, lease.seed().ruleset(), gameId.toString(), db, game, bugReport, true);
+                    seats, lease.seed().ruleset(), gameId.toString(), db, game, bugReport, true, new StoredChat(db, gameId));
         } catch (RuntimeException e) {
             // Never leave a pool open behind a startup that failed; and never start a server that
             // cannot persist — the caller sees a diagnosable failure instead.
@@ -438,7 +441,7 @@ public final class ServerMain {
         archived.entries().forEach(entry -> journal.append(entry.firstSeq(), entry.command(), entry.events()));
         GameHost host = new GameHost(catalog, engine, archived.last(), journal);
         return wire(port, sseSubscriberCapacity, catalog, host, List.copyOf(archived.seed().players()),
-                archived.seed().ruleset(), gameId.toString(), db, game, BugReportConfig.disabled(), archived.whole());
+                archived.seed().ruleset(), gameId.toString(), db, game, BugReportConfig.disabled(), archived.whole(), ChatStore.NONE);
     }
 
     /**
@@ -451,7 +454,7 @@ public final class ServerMain {
      */
     private static Running wire(int port, int sseSubscriberCapacity, Catalog catalog, GameHost host,
                                 List<PlayerId> players, Ruleset ruleset, String gameId, Database db,
-                                GameConfig game, BugReportConfig bugReport, boolean whole) {
+                                GameConfig game, BugReportConfig bugReport, boolean whole, ChatStore chatStore) {
         boolean injected = game.seatTokens().isPresent();
         Seats seats = injected
                 ? InjectedSeats.of(game.seatTokens().orElseThrow())
@@ -459,7 +462,6 @@ public final class ServerMain {
         GameHostRegistry registry = new GameHostRegistry(
                 new GameHostRegistry.Session(host, seats, players, ruleset, gameId));
         String adminToken = resolveAdminToken(System.getenv(ADMIN_TOKEN_ENV));
-        ChatRoom chat = new ChatRoom(Clock.systemUTC(), host::say);
         GameClocks clocks = new GameClocks(host, players, game.clocks(), seats::isAi, new SecureRandom(),
                 Clock.systemUTC(), host::show);
 
@@ -467,6 +469,13 @@ public final class ServerMain {
         // reached only from inside `Javalin.create(config -> ...)` — not chained off the
         // `Javalin` instance itself as in the 5.x/6.x line.
         SseChannel events = new SseChannel(host, seats, sseSubscriberCapacity).greeting(clocks::greet);
+        Activity activity = new Activity(Clock.systemUTC(), events::watched);
+        events.farewell(activity::noticed);
+        host.onCommit(_ -> activity.noticed());
+        ChatRoom chat = new ChatRoom(Clock.systemUTC(), message -> {
+            activity.noticed();
+            host.say(message);
+        }, chatStore);
         Javalin app = Javalin.create(config -> {
             configureCors(config, game);
             new RequestLimit(seats, System::nanoTime).register(config.routes);
@@ -476,7 +485,7 @@ public final class ServerMain {
             events.register(config.routes);
             new ChatHandler(chat, seats).register(config.routes);
             AdminAuth auth = new AdminAuth(adminToken);
-            new ClockHandler(clocks, seats, auth).register(config.routes);
+            new ClockHandler(clocks, seats, auth, activity).register(config.routes);
             new AdminHandlers(registry, catalog, auth, events::disconnect).register(config.routes);
             new ReplayHandlers(registry, catalog, auth, whole).register(config.routes);
             // Registry-resolved like the command/read handlers, so a report always describes the

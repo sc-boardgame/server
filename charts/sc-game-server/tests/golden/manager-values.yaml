@@ -63,8 +63,8 @@ metadata:
     sc-boardgame.io/component: game-server
     sc-boardgame.io/game-id: "9f3c1a2b-4d5e-6f70-8192-a3b4c5d6e7f8"
 spec:
-  # EXACTLY ONE, and not a value. One game has one authoritative writer: the Postgres journal's
-  # lease/epoch fencing means a second container would fence the first, whose in-flight commands
+  # Exactly one, or none while the game is suspended. One game has one authoritative writer: the
+  # Postgres journal's lease/epoch fencing means a second container would fence the first, whose in-flight commands
   # then fail with 409. A `replicas` knob whose only other setting is "break the game" is worse
   # than no knob.
   replicas: 1

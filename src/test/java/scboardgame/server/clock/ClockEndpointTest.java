@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import engine.command.Command;
 import engine.state.PlayerId;
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -102,11 +103,55 @@ class ClockEndpointTest {
         assertEquals(200, post(Bootstrap.PLAYER_ONE, "/api/clocks/back", "").statusCode());
 
         assertEquals(401, get("/admin/seats").statusCode());
-        HttpResponse<String> seats = http.send(HttpRequest.newBuilder(uri("/admin/seats"))
-                .header(AdminHandlers.ADMIN_TOKEN_HEADER, running.adminToken()).build(), HttpResponse.BodyHandlers.ofString());
+        JsonNode seats = adminSeats();
         String first = running.host().legalCommands(Bootstrap.PLAYER_ONE).isEmpty() ? "player2" : "player1";
-        assertEquals("{\"apiVersion\":1,\"aiWanted\":[],\"waitingFor\":[{\"player\":\"" + first + "\",\"turn\":0}]}", seats.body());
+        assertEquals("[]", seats.get("aiWanted").toString());
+        assertEquals("[{\"player\":\"" + first + "\",\"turn\":0}]", seats.get("waitingFor").toString());
         assertEquals(0, MAPPER.readTree(get("/api/status").body()).get("aiWanted").size());
+    }
+
+    private JsonNode adminSeats() throws Exception {
+        return MAPPER.readTree(http.send(HttpRequest.newBuilder(uri("/admin/seats"))
+                .header(AdminHandlers.ADMIN_TOKEN_HEADER, running.adminToken()).build(), HttpResponse.BodyHandlers.ofString()).body());
+    }
+
+    private Instant idleSince() throws Exception {
+        return Instant.parse(adminSeats().get("idleSince").textValue());
+    }
+
+    @Test
+    void aGameIsIdleSinceTheLastMoveMessageOrVisit() throws Exception {
+        start(Map.of());
+        Instant begun = idleSince();
+        assertEquals(begun, idleSince());
+
+        assertEquals(200, post(Bootstrap.PLAYER_ONE, "/api/chat", "{\"text\":\"hello\"}").statusCode());
+        Instant written = idleSince();
+        assertTrue(written.isAfter(begun));
+
+        PlayerId mover = choosesNow();
+        assertEquals(200, post(mover, "/api/commands", CommandCodec.encode(running.host().legalCommands(mover).getFirst()).toString()).statusCode());
+        Instant moved = idleSince();
+        assertTrue(moved.isAfter(written));
+
+        try (InputStream stream = http.send(as(Bootstrap.PLAYER_TWO, "/api/events").header("Accept", "text/event-stream").GET().build(),
+                HttpResponse.BodyHandlers.ofInputStream()).body()) {
+            stream.read();
+            assertTrue(adminSeats().get("idleSince").isNull(), "player2 has it open");
+            tellWhoPlays(Bootstrap.PLAYER_TWO, true);
+        }
+        for (int i = 0; i < 100 && adminSeats().get("idleSince").isNull(); i++) {
+            Thread.sleep(50);
+        }
+        Instant left = idleSince();
+        assertTrue(left.isAfter(moved));
+
+        String token = running.seats().tokensByPlayer().get(Bootstrap.PLAYER_TWO);
+        try (InputStream stream = http.send(HttpRequest.newBuilder(uri("/api/events")).header("Authorization", "Bearer " + token)
+                .header("Accept", "text/event-stream").GET().build(), HttpResponse.BodyHandlers.ofInputStream()).body()) {
+            stream.read();
+            assertEquals(left, idleSince(), "an AI does not count");
+        }
     }
 
     private void tellWhoPlays(PlayerId seat, boolean ai) throws Exception {

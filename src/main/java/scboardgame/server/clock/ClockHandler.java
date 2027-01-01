@@ -15,6 +15,7 @@ import scboardgame.server.auth.Seats;
 import scboardgame.server.bootstrap.AdminAuth;
 import scboardgame.server.codec.DecodeError;
 import scboardgame.server.codec.OutboundJson;
+import scboardgame.server.host.Activity;
 import scboardgame.server.http.BearerAuth;
 
 /**
@@ -32,11 +33,13 @@ public final class ClockHandler {
     private final GameClocks clocks;
     private final Seats seats;
     private final AdminAuth admin;
+    private final Activity activity;
 
-    public ClockHandler(GameClocks clocks, Seats seats, AdminAuth admin) {
+    public ClockHandler(GameClocks clocks, Seats seats, AdminAuth admin, Activity activity) {
         this.clocks = clocks;
         this.seats = seats;
         this.admin = admin;
+        this.activity = activity;
     }
 
     public void register(JavalinDefaultRoutingApi routes) {
@@ -131,6 +134,7 @@ public final class ClockHandler {
                 seat.putNull("turn");
             }
         });
+        activity.idleSince().ifPresentOrElse(since -> body.put("idleSince", since.toString()), () -> body.putNull("idleSince"));
         ctx.json(body);
     }
 

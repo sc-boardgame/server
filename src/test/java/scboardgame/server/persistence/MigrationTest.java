@@ -63,6 +63,7 @@ class MigrationTest extends PostgresTestBase {
             assertRegclassExists(connection, "public.game");
             assertRegclassExists(connection, "public.game_entry");
             assertRegclassExists(connection, "public.game_event");
+            assertRegclassExists(connection, "public.chat_message");
             assertRegclassExists(connection, "public.game_status_created_idx");
         }
     }
