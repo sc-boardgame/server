@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/sc-boardgame/server/compare/v0.15.0...v0.15.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* a revealed order can no longer be undone ([#49](https://github.com/sc-boardgame/server/issues/49)) ([bc0eac4](https://github.com/sc-boardgame/server/commit/bc0eac4d069ac57ea92d0c1618b8579bf026c26b))
+
 ## [0.15.0](https://github.com/sc-boardgame/server/compare/v0.14.0...v0.15.0) (2027-01-01)
 
 
