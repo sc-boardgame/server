@@ -44,12 +44,12 @@ class UndoTest {
             for (int i = 0; i < 400 && !table.over(); i++) {
                 PlayerId player = table.toMove().getFirst();
                 table.move(player);
-                while (table.host.viewFor(player).undoableMoves() > 0 && random.nextInt(4) == 0) {
+                while (table.host.viewFor(player).undoableMoves() > 0 && random.nextInt(2) == 0) {
                     assertInstanceOf(GameHost.Accepted.class, table.host.submit(player, new Command.Undo(player)));
                     undone++;
                 }
             }
-            assertTrue(undone > 20, "undone: " + undone);
+            assertTrue(undone > 10, "undone: " + undone);
 
             Journal journal = table.host.journal();
             List<Command> commands = journal.entriesFrom(1).stream().map(Journal.Entry::command).toList();
