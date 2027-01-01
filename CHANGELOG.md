@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/sc-boardgame/server/compare/v0.13.0...v0.14.0) (2027-01-01)
+
+
+### Features
+
+* tell the manager whom the game waits for ([#45](https://github.com/sc-boardgame/server/issues/45)) ([2ade8be](https://github.com/sc-boardgame/server/commit/2ade8be7154663293b22b507860190dba0d0f71f))
+
 ## [0.13.0](https://github.com/sc-boardgame/server/compare/v0.12.0...v0.13.0) (2027-01-01)
 
 
