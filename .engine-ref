@@ -301,4 +301,6 @@
 # ── 2026-12-29: AIs choose their factions last (rulesEngine#19) ────────────────────────────────
 # One command, `MoveFactionChoice` (120 -> 121); one event (230 -> 231) and one rejection (217 -> 218);
 # `SetupFrame.choosingFactionLast`.
-14eb38ea56706d5c28cf85b80d291b040aab52eb
+# ── 2027-01-01: teams choose their factions (rulesEngine#20) ───────────────────────────────────
+# One `Variant`, `TEAMS_CHOOSE_FACTIONS`. No wire change.
+6659cc925da6bbf200d12602090cb067e856332a
