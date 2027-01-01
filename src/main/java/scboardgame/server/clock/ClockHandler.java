@@ -22,7 +22,7 @@ import scboardgame.server.http.BearerAuth;
  * there, {@code POST /api/clocks/vote} votes on a seat whose player isn't. With {@code POST
  * /api/clocks/forfeit} an AI asks to give up, and {@code POST /api/clocks/forfeit/vote} answers it. Changes also arrive on
  * {@code /api/events} as {@code event: clocks}. {@code GET /admin/seats} tells the manager which seats
- * need an AI, and whose API key was offered for it.
+ * need an AI, and whose API key was offered for it, and whom the game waits for.
  */
 public final class ClockHandler {
 
@@ -119,6 +119,16 @@ public final class ClockHandler {
                 seat.putObject("offer").put("from", offer.get().from().leader()).put("provider", offer.get().provider());
             } else {
                 seat.putNull("offer");
+            }
+        });
+        // Not in the public status: that a seat can react to somebody's move gives away a card in its hand.
+        ArrayNode waitingFor = body.putArray("waitingFor");
+        clocks.waitingFor().forEach((player, turn) -> {
+            ObjectNode seat = waitingFor.addObject().put("player", player.leader());
+            if (turn.isPresent()) {
+                seat.put("turn", turn.getAsLong());
+            } else {
+                seat.putNull("turn");
             }
         });
         ctx.json(body);

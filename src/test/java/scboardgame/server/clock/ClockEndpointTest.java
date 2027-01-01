@@ -104,7 +104,8 @@ class ClockEndpointTest {
         assertEquals(401, get("/admin/seats").statusCode());
         HttpResponse<String> seats = http.send(HttpRequest.newBuilder(uri("/admin/seats"))
                 .header(AdminHandlers.ADMIN_TOKEN_HEADER, running.adminToken()).build(), HttpResponse.BodyHandlers.ofString());
-        assertEquals("{\"apiVersion\":1,\"aiWanted\":[]}", seats.body());
+        String first = running.host().legalCommands(Bootstrap.PLAYER_ONE).isEmpty() ? "player2" : "player1";
+        assertEquals("{\"apiVersion\":1,\"aiWanted\":[],\"waitingFor\":[{\"player\":\"" + first + "\",\"turn\":0}]}", seats.body());
         assertEquals(0, MAPPER.readTree(get("/api/status").body()).get("aiWanted").size());
     }
 

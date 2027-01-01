@@ -138,7 +138,7 @@ A game can have a time limit (`SCBG_GAME_ENDS_AT`) and a turn timer (`SCBG_TURN_
 | `POST /api/clocks/vote` | Bearer | `{"choice":"AI"\|"REMOVE","key":"<provider>"}`; `key` is optional and names the provider whose saved API key the voter offers, never the key | as above | `400`; `401`; `409` no vote this seat may take part in |
 | `POST /api/clocks/forfeit` | Bearer | – | as above. An AI asks its opponents whether it may give up | `401`; `409` not an AI, no human opponent, a teammate still in the game, or asked in this round already |
 | `POST /api/clocks/forfeit/vote` | Bearer | `{"player":"<leader>","accept":<bool>}`: the AI, and whether it may give up | as above | `400`; `401`; `409` that seat doesn't ask this one |
-| `GET /admin/seats` | Admin | – | `{"apiVersion":1,"aiWanted":[{"player":"<leader>","offer":{"from":"<leader>","provider":"..."}\|null},...]}` | `401` |
+| `GET /admin/seats` | Admin | – | `{"apiVersion":1,"aiWanted":[{"player":"<leader>","offer":{"from":"<leader>","provider":"..."}\|null},...],"waitingFor":[{"player":"<leader>","turn":<long\|null>},...]}` | `401` |
 
 ```
 {"gameLeftMs":<long|null>, "timeUp":<bool>,
@@ -167,7 +167,10 @@ A game can have a time limit (`SCBG_GAME_ENDS_AT`) and a turn timer (`SCBG_TURN_
 - **Forfeit offers.** An AI only gives up if more than half of its human opponents agree (`voters`); then the
   server makes it forfeit. It plays on once that can't happen any more, also after a tie, and if the round
   ends first. The game and its clocks go on meanwhile. Works in games without a timer too.
-- All of this is in memory only, so a restart fills the clocks and ends every vote. It also forgets which seats
+- **Turns.** `waitingFor` in `GET /admin/seats` lists the seats the game waits for, for the manager to notify.
+  `turn` is another number for every turn of a seat, the same after a restart, and `null` once the seat has made
+  a move in it. Not public, because that a seat can react to a move gives away a card in its hand.
+- The clocks are in memory only, so a restart fills the clocks and ends every vote. It also forgets which seats
   are AIs (`ai` in `GET /api/status`) until `PUT /admin/seats/{player}/token` says so again; the token may
   stay the same.
 

@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -154,6 +155,7 @@ public final class GameClocks implements AutoCloseable {
     private Instant nextMove = Instant.MIN;
     private Vote vote;
     private final ForfeitOffers offers = new ForfeitOffers();
+    private final Turns turns;
     /** Whether there is something to show in a game without limits, too. */
     private boolean asked;
     private boolean changed;
@@ -168,6 +170,7 @@ public final class GameClocks implements AutoCloseable {
         this.config = config;
         this.ai = ai;
         this.moves = new RandomMoves(host, random);
+        this.turns = new Turns(host, players);
         this.clock = clock;
         this.everyone = everyone;
         this.last = clock.instant();
@@ -700,6 +703,11 @@ public final class GameClocks implements AutoCloseable {
         seats.values().stream().filter(seat -> by(seat) == By.AI_COMING)
                 .forEach(seat -> wanted.put(seat.player, seat.offer));
         return wanted;
+    }
+
+    /** See {@link Turns#now}. Nobody once the time is up. */
+    public Map<PlayerId, OptionalLong> waitingFor() {
+        return timeUp() ? Map.of() : turns.now();
     }
 
     /** The seats an AI plays, as far as the server was told. */
