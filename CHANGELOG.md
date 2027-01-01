@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/sc-boardgame/server/compare/v0.14.0...v0.15.0) (2027-01-01)
+
+
+### Features
+
+* keep the chat across restarts and let idle games be suspended ([#47](https://github.com/sc-boardgame/server/issues/47)) ([5840e0d](https://github.com/sc-boardgame/server/commit/5840e0d2091c68b902763b8e51336246cddb15a1))
+
 ## [0.14.0](https://github.com/sc-boardgame/server/compare/v0.13.0...v0.14.0) (2027-01-01)
 
 
