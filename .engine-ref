@@ -303,4 +303,4 @@
 # `SetupFrame.choosingFactionLast`.
 # ── 2027-01-01: teams choose their factions (rulesEngine#20) ───────────────────────────────────
 # One `Variant`, `TEAMS_CHOOSE_FACTIONS`. No wire change.
-cbec607087acf920803e02d25beffacb72dd9224
+6659cc925da6bbf200d12602090cb067e856332a
