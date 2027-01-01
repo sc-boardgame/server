@@ -536,6 +536,9 @@ last}`, never listed in `GET /api/legal-commands`, new event `FactionChoiceMoved
 command itself when it is told who plays a seat; an AI may also send it, in case the server doesn't know yet
 that it is one. See the engine's `docs/api-reference.md` §3.24.
 
+**Teams choose factions** (the option `TEAMS_CHOOSE_FACTIONS`, only with `TEAM_PLAY`): `ChooseFaction` is legal in a
+team game, where factions are dealt otherwise. Nothing new on the wire.
+
 **Eliminated players:** nobody waits for them any more. New events `RegroupingDecisionsDropped {player}`,
 and `LeadershipCardDecisionLapsed {player, card}` for a card choice the board no longer allows.
 >
