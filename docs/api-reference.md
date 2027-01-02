@@ -549,6 +549,9 @@ that it is one. See the engine's `docs/api-reference.md` §3.24.
 **Teams choose factions** (the option `TEAMS_CHOOSE_FACTIONS`, only with `TEAM_PLAY`): `ChooseFaction` is legal in a
 team game, where factions are dealt otherwise. Nothing new on the wire.
 
+**Faster Survival** (the option `FASTER_SURVIVAL`, only with `SURVIVAL`): three bases each for the entire game.
+Nothing new on the wire.
+
 **Eliminated players:** nobody waits for them any more. New events `RegroupingDecisionsDropped {player}`,
 and `LeadershipCardDecisionLapsed {player, card}` for a card choice the board no longer allows.
 >
