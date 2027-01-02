@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.2](https://github.com/sc-boardgame/server/compare/v0.17.1...v0.17.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* no special Build discount for workers ([#62](https://github.com/sc-boardgame/server/issues/62)) ([f1a6b71](https://github.com/sc-boardgame/server/commit/f1a6b71263b1d7eb98508f36aa83d6180a1a247e))
+
 ## [0.17.1](https://github.com/sc-boardgame/server/compare/v0.17.0...v0.17.1) (2027-01-02)
 
 
