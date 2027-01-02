@@ -322,4 +322,6 @@
 # Older bots refuse these fields: release ai first.
 # ── 2027-01-02: a reinforcement card left behind returns to the hand (rulesEngine#31) ────────────
 # No wire change.
-4a645ffa7b75bd5c3d1b87300b7e8f5bc21cb1f4
+# ── 2027-01-02: no special Build discount for workers (rulesEngine#33) ───────────────────────────
+# One rejection (221 -> 222). No release order.
+25a98d644b9b4415b8c4f826a6ec293263db7212

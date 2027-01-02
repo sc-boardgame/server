@@ -213,8 +213,10 @@ class CodecContractTest {
      * <p>218 -&gt; 219: {@code NoUnitMovedYet}.
      *
      * <p>219 -&gt; 221: {@code MindControlledUnitUsesOwnersDeck}, {@code TeamWouldHoldEveryArea}.
+     *
+     * <p>221 -&gt; 222: {@code SpecialDiscountNotForWorkers}.
      */
-    private static final int REJECTION_SURFACE_COUNT = 221;
+    private static final int REJECTION_SURFACE_COUNT = 222;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
