@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.17.0](https://github.com/sc-boardgame/server/compare/v0.16.0...v0.17.0) (2027-01-02)
+
+
+### Features
+
+* support the option Faster Survival ([#57](https://github.com/sc-boardgame/server/issues/57)) ([dd89be3](https://github.com/sc-boardgame/server/commit/dd89be31da70541bdfa7d5486bf90d69d5fb7599))
+
+
+### Bug Fixes
+
+* follow the ambiguous rules PDF and the official FAQ in fifteen cases ([#58](https://github.com/sc-boardgame/server/issues/58)) ([679e03e](https://github.com/sc-boardgame/server/commit/679e03ebe980476e70a676b58d9960de5af018b8))
+* keep splash damage when its card is recharged, and use the printed base-game Scourge ([#59](https://github.com/sc-boardgame/server/issues/59)) ([3c58357](https://github.com/sc-boardgame/server/commit/3c58357dde668133eeed625186722c490dbc7bd9))
+* lift a base only after a unit has moved ([#55](https://github.com/sc-boardgame/server/issues/55)) ([1b7f60a](https://github.com/sc-boardgame/server/commit/1b7f60aeda1b9c99b790bdf42945a5662147f64b))
+
 ## [0.16.0](https://github.com/sc-boardgame/server/compare/v0.15.1...v0.16.0) (2027-01-02)
 
 
