@@ -535,6 +535,10 @@ left: they forfeit too, those behind first.
 `docs/api-reference.md` §3.23. Undoing gives no time back, and answers `409` while the server makes random
 moves for the seat. Bug reports leave out `GameState.undoPoints`.
 
+**Unused orders**: a Build or Mobilize order that did nothing draws an Event card when it ends, and
+`endingOrderDrawsEventCard` in the view says so while it is open. `PassResearchStep` no longer skips the
+Combat cards. See "Unused orders" in the engine's `docs/api-reference.md`.
+
 **AIs choose last** (the option `AI_FACTIONS_LAST` in the ruleset): new command `MoveFactionChoice {player,
 last}`, never listed in `GET /api/legal-commands`, new event `FactionChoiceMoved {player, last}`, new rejection
 `FactionChoiceNotMovable {player, rule}`, and `choosingFactionLast` in the Setup frame. The server sends the

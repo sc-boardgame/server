@@ -445,7 +445,7 @@ class GameClocksTest {
 
     @Test
     void anAiThatIsRefusedPlaysOnAndAsksNoMoreInThisRound() {
-        try (Table table = new Table(2, 11L, NO_LIMITS, false)) {
+        try (Table table = new Table(2, 12L, NO_LIMITS, false)) {
             table.ais.add(TWO);
             table.clocks.askToForfeit(TWO);
             assertTrue(table.clocks.answerForfeit(ONE, TWO, false));

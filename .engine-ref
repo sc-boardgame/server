@@ -308,4 +308,7 @@
 # ── 2027-01-02: why a unit was destroyed (rulesEngine#24) ──────────────────────────────────────
 # `UnitDestroyed.cause`, `BattleFrame.losses` and `Skirmish.revealedFinalAttack`. Older bots refuse
 # these fields: release ai first.
-11e6d06dc69ffb14b20a00cbc0040e49f6082ea2
+# ── 2027-01-02: an order that did nothing draws an Event card (rulesEngine#25, #26) ──────────────
+# `BuildFrame.workersAndTransportsBuilt` and `PlayerView.endingOrderDrawsEventCard`. Older bots refuse the
+# first: release ai first.
+9badd4278d1857fb971f90ee495258304b8e5a57
