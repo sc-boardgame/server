@@ -317,6 +317,7 @@
 # One `Variant`, `FASTER_SURVIVAL`. No wire change, but older bots don't know it: release ai first.
 # ── 2027-01-02: the ambiguous rules PDF and the official FAQ (rulesEngine#29) ──────────────────
 # One event (231 -> 232) and two rejections (219 -> 221); `RegroupingFrame.extraEventCardExecution`,
-# `Skirmish.eligibleReinforcements`, `SkirmishResolution.withdrawalAbility` and `CardTriggered.owner`.
+# `Skirmish.eligibleReinforcements`, `SkirmishResolution.withdrawalAbility`, `CardTriggered.owner` and
+# `CardTriggered.skirmishIndex`.
 # Older bots refuse these fields: release ai first.
-6ec1c15727107824df4bd71e4684d8d094bea9c2
+7cd636f289a58e04ea04e9d5b5f602ba5759b009
