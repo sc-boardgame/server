@@ -146,8 +146,10 @@ class CodecContractTest {
      * <p>229 -&gt; 230: {@code ExcessUnitLossPending}.
      *
      * <p>230 -&gt; 231: {@code FactionChoiceMoved}.
+     *
+     * <p>231 -&gt; 232: {@code ExtraEventCardExecutionChanged}.
      */
-    private static final int EVENT_SURFACE_COUNT = 231;
+    private static final int EVENT_SURFACE_COUNT = 232;
 
     /**
      * The engine's sealed {@code Rejection} surface, as a named constant so a bump is one edit
@@ -209,8 +211,10 @@ class CodecContractTest {
      * <p>217 -&gt; 218: {@code FactionChoiceNotMovable}.
      *
      * <p>218 -&gt; 219: {@code NoUnitMovedYet}.
+     *
+     * <p>219 -&gt; 221: {@code MindControlledUnitUsesOwnersDeck}, {@code TeamWouldHoldEveryArea}.
      */
-    private static final int REJECTION_SURFACE_COUNT = 219;
+    private static final int REJECTION_SURFACE_COUNT = 221;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {
