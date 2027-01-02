@@ -207,8 +207,10 @@ class CodecContractTest {
      * <p>216 -&gt; 217: {@code NoExcessUnitLossPending}.
      *
      * <p>217 -&gt; 218: {@code FactionChoiceNotMovable}.
+     *
+     * <p>218 -&gt; 219: {@code NoUnitMovedYet}.
      */
-    private static final int REJECTION_SURFACE_COUNT = 218;
+    private static final int REJECTION_SURFACE_COUNT = 219;
 
     @Test
     void commandCodecRegistryCoversEveryCommandVariant() {

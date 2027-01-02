@@ -311,4 +311,6 @@
 # ── 2027-01-02: an order that did nothing draws an Event card (rulesEngine#25, #26) ──────────────
 # `BuildFrame.workersAndTransportsBuilt` and `PlayerView.endingOrderDrawsEventCard`. Older bots refuse the
 # first: release ai first.
-9badd4278d1857fb971f90ee495258304b8e5a57
+# ── 2027-01-02: a base lifts off only after a unit has moved (rulesEngine#27) ────────────────────
+# New rejection `NoUnitMovedYet`. No release order.
+2476779b8bfb10c1da53b3deb96ec20290488148
