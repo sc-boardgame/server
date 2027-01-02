@@ -305,4 +305,7 @@
 # One `Variant`, `TEAMS_CHOOSE_FACTIONS`. No wire change.
 # ── 2027-01-01: a revealed order can't be undone (rulesEngine#21) ───────────────────────────────
 # No wire change.
-a09e6c5eb7dc0b46bb24b9df5fb785e7c3ba263d
+# ── 2027-01-02: why a unit was destroyed (rulesEngine#24) ──────────────────────────────────────
+# `UnitDestroyed.cause`, `BattleFrame.losses` and `Skirmish.revealedFinalAttack`. Older bots refuse
+# these fields: release ai first.
+11e6d06dc69ffb14b20a00cbc0040e49f6082ea2
