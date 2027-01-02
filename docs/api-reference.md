@@ -552,6 +552,11 @@ team game, where factions are dealt otherwise. Nothing new on the wire.
 **Faster Survival** (the option `FASTER_SURVIVAL`, only with `SURVIVAL`): three bases each for the entire game.
 Nothing new on the wire.
 
+**Ambiguous rules and official FAQ:** new event `ExtraEventCardExecutionChanged {player, available}`, new
+rejections `MindControlledUnitUsesOwnersDeck {skirmishIndex, rule}` and `TeamWouldHoldEveryArea {planet, rule}`.
+Several "The End Draws Near" cards carry one resolution between them in `PlayEventCard`. See the engine's
+`docs/api-reference.md`, "Ambiguous rules and official FAQ".
+
 **Eliminated players:** nobody waits for them any more. New events `RegroupingDecisionsDropped {player}`,
 and `LeadershipCardDecisionLapsed {player, card}` for a card choice the board no longer allows.
 >

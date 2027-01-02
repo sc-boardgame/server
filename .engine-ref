@@ -315,4 +315,8 @@
 # New rejection `NoUnitMovedYet`. No release order.
 # ── 2027-01-02: Faster Survival (rulesEngine#28) ───────────────────────────────────────────────
 # One `Variant`, `FASTER_SURVIVAL`. No wire change, but older bots don't know it: release ai first.
-70a898c88aa5d43964d2d701f14cf1b4813b46bf
+# ── 2027-01-02: the ambiguous rules PDF and the official FAQ (rulesEngine#29) ──────────────────
+# One event (231 -> 232) and two rejections (219 -> 221); `RegroupingFrame.extraEventCardExecution`,
+# `Skirmish.eligibleReinforcements`, `SkirmishResolution.withdrawalAbility` and `CardTriggered.owner`.
+# Older bots refuse these fields: release ai first.
+6ec1c15727107824df4bd71e4684d8d094bea9c2
