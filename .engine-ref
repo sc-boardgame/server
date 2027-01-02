@@ -320,4 +320,6 @@
 # `Skirmish.eligibleReinforcements`, `SkirmishResolution.withdrawalAbility`, `CardTriggered.owner` and
 # `CardTriggered.skirmishIndex`.
 # Older bots refuse these fields: release ai first.
-7cd636f289a58e04ea04e9d5b5f602ba5759b009
+# ── 2027-01-02: a reinforcement card left behind returns to the hand (rulesEngine#31) ────────────
+# No wire change.
+4a645ffa7b75bd5c3d1b87300b7e8f5bc21cb1f4
