@@ -576,7 +576,7 @@ transportRoute` may be absent, and `PlanningPhaseBegan` has a `round`.
 
 Inbound decoding is **strict**: malformed JSON, missing/blank/unknown `@type`, a missing field, an
 **extra** field, a wrong scalar type, or an unparseable id all throw → HTTP `400` (never a partial
-command). An `Optional` component may be absent/null. Well-formedness only — legality is the engine's
+command). An `Optional` component may be absent/null, and `GainUnitsChoice.destroyed` may be absent. Well-formedness only — legality is the engine's
 job (a well-formed-but-illegal command becomes a `Rejection` / `422`).
 
 > **Note:** this outbound codec's `@kind`/`@type` tagging differs from the engine's own
@@ -608,7 +608,7 @@ command, tagged `@kind` just like `Upgrade` above):
 { "@type": "PlayEventCard",
   "player": "player1",
   "cards": [ 9 ],
-  "resolutions": [ { "key": 9, "value": { "@kind": "GainUnitsChoice", "optionIndex": 0, "planet": "char", "areaIndex": 0 } } ] }
+  "resolutions": [ { "key": 9, "value": { "@kind": "GainUnitsChoice", "optionIndex": 0, "planet": "char", "areaIndex": 0, "destroyed": [] } } ] }
 ```
 A card that needs no resolution (most of them) simply has no entry in `resolutions` — it is never
 required to be present with a placeholder value.

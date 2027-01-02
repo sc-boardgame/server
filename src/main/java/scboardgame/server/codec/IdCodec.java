@@ -1,6 +1,7 @@
 package scboardgame.server.codec;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.RecordComponent;
@@ -217,11 +218,14 @@ public final class IdCodec {
         throw new DecodeError("unknown kind \"" + kind + "\" for " + sealed.getSimpleName());
     }
 
+    /** Collections that clients and journals from before the field don't carry. */
+    private static final Set<String> ABSENT_AS_EMPTY = Set.of("GainUnitsChoice.destroyed");
+
     /**
      * The strict object-shaped record reconstruction shared by nested sealed variants (discriminator
      * {@code "@kind"}) and {@link CommandCodec}'s top-level command envelope (discriminator {@code
      * "@type"}): every component must be present (an {@code Optional} component may be absent or
-     * null), and no unexpected field may appear beyond the components and the discriminator.
+     * null, and those in {@link #ABSENT_AS_EMPTY} may be absent), and no unexpected field may appear beyond the components and the discriminator.
      */
     static Object decodeRecordObject(Class<?> type, JsonNode node, String discriminator) {
         if (!node.isObject()) {
@@ -250,6 +254,10 @@ public final class IdCodec {
             if (value == null) {
                 if (optional) {
                     args[i] = Optional.empty();
+                    continue;
+                }
+                if (ABSENT_AS_EMPTY.contains(type.getSimpleName() + "." + component.getName())) {
+                    args[i] = decode(component.getGenericType(), JsonNodeFactory.instance.arrayNode());
                     continue;
                 }
                 throw new DecodeError("missing field \"" + component.getName() + "\" for " + type.getSimpleName());

@@ -403,6 +403,20 @@ class CommandCodecRoundTripTest {
                 "the decoded cards field must actually be a PVector, not merely equal() to one");
     }
 
+    /** Clients and journals from before {@code GainUnitsChoice.destroyed} leave it out: nothing is destroyed. */
+    @Test
+    void aGainUnitsChoiceReadsWithAndWithoutTheUnitsDestroyed() {
+        EventCardId card = new EventCardId(50);
+        Command.PlayEventCard replacing = new Command.PlayEventCard(PLAYER, card, new EventCardResolution.GainUnitsChoice(
+                1, PLANET, 0, HashTreePSet.singleton(new UnitId(PLAYER, new UnitDefId("protoss_zealot"), 0))));
+        assertEquals(replacing, CommandCodec.decode(CommandCodec.encode(replacing)));
+
+        Command.PlayEventCard plain = new Command.PlayEventCard(PLAYER, card, new EventCardResolution.GainUnitsChoice(1, PLANET, 0));
+        ObjectNode older = CommandCodec.encode(plain);
+        ((ObjectNode) older.get("resolutions").get(0).get("value")).remove("destroyed");
+        assertEquals(plain, CommandCodec.decode(older));
+    }
+
     /**
      * {@link EventCardResolution.RelocateUnitsChoice}'s {@code units} is a {@code PVector<UnitId>} —
      * the second PCollections-typed field the M11 fix covers, and the one that exercises the
