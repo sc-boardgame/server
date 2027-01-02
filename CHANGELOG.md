@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.16.0](https://github.com/sc-boardgame/server/compare/v0.15.1...v0.16.0) (2027-01-02)
+
+
+### Features
+
+* send why a unit was destroyed ([#53](https://github.com/sc-boardgame/server/issues/53)) ([7dc9fe4](https://github.com/sc-boardgame/server/commit/7dc9fe4897d731d4374301d1e6c56ee8ebb0983c))
+
+
+### Bug Fixes
+
+* destroy own pieces only while executing an order, with units from Event cards replacing the same type ([#51](https://github.com/sc-boardgame/server/issues/51)) ([a081f43](https://github.com/sc-boardgame/server/commit/a081f439666fb173d4639923f04a02cf3671e90c))
+* draw an Event card for an order that did nothing ([#54](https://github.com/sc-boardgame/server/issues/54)) ([6a002d4](https://github.com/sc-boardgame/server/commit/6a002d4c908dabe0572a995c51a3b94388efcdb9))
+
 ## [0.15.1](https://github.com/sc-boardgame/server/compare/v0.15.0...v0.15.1) (2027-01-01)
 
 
